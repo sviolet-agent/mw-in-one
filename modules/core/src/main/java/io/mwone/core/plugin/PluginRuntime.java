@@ -1,5 +1,6 @@
 package io.mwone.core.plugin;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,7 +19,8 @@ public final class PluginRuntime {
         for (ResolvedNode node : nodes) {
             map.put(node.key(), node);
         }
-        this.nodes = Map.copyOf(map);
+        // Preserve declaration order: presentations and addresses rely on node order.
+        this.nodes = Collections.unmodifiableMap(new LinkedHashMap<>(map));
     }
 
     public String pluginId() {

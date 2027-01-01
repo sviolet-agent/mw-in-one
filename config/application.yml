@@ -33,5 +33,13 @@ sim:
       long-poll-timeout-ms: 60000
     eureka:
       enabled: true
+      # Eureka Server ports (all share one in-memory registry and delta queue).
+      ports: [8761]
+      # Fixed lease duration: instances not renewed for this long are evicted.
+      lease-expiration-duration-seconds: 90
+      # Background eviction sweep interval in milliseconds.
+      eviction-interval-ms: 5000
+      # Delta queue retention in milliseconds (Eureka default: 3 minutes).
+      delta-retention-ms: 180000
     redis-8:
       enabled: true

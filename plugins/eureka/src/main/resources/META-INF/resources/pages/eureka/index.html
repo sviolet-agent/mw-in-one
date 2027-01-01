@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eureka 实例列表 · mw-in-one</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">eu</div>
+    <div class="brand-text">
+      <h1>Eureka 实例列表 <span class="pill">eureka</span></h1>
+      <p>当前 Eureka 注册表中的实例（内存态，重启即丢失）</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn" id="refresh-btn" type="button">刷新</button>
+    <a class="btn" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main class="container">
+  <div class="notice">
+    这里只读展示注册表。实例由 Eureka 客户端注册/续约/下线；超过固定租约时长未续约的实例会被自动剔除。管理 API 只在索引端口可用。
+  </div>
+  <div class="panel">
+    <div class="row" style="margin-bottom:10px">
+      <strong id="count">加载中…</strong>
+      <span class="spacer"></span>
+      <span class="muted" id="updated-at"></span>
+    </div>
+    <div id="instances"><div class="muted">加载中…</div></div>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  function esc(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function formatTime(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function formatAge(ms) {
+    if (ms === null || ms === undefined) return '';
+    var s = Math.round(ms / 1000);
+    if (s < 60) return s + ' 秒前';
+    return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒前';
+  }
+
+  function metadataText(metadata) {
+    if (!metadata) return '';
+    return Object.keys(metadata).map(function (k) { return k + '=' + metadata[k]; }).join(', ');
+  }
+
+  function render(data) {
+    var container = document.getElementById('instances');
+    document.getElementById('count').textContent = '共 ' + data.length + ' 个实例';
+    document.getElementById('updated-at').textContent = '刷新时间 ' + formatTime(Date.now());
+    if (!data.length) {
+      container.innerHTML = '<div class="empty">当前没有已注册的实例。启动一个 Spring Cloud Netflix Eureka Client 应用即可在此看到它。</div>';
+      return;
+    }
+    container.innerHTML = '<table class="nodes-table"><thead><tr>'
+      + '<th>应用</th><th>实例 ID</th><th>主机 / IP</th><th>端口</th><th>状态</th><th>最近续约</th><th>Metadata</th>'
+      + '</tr></thead><tbody>'
+      + data.map(function (i) {
+          var statusClass = i.status === 'UP' ? 'ok' : 'err';
+          return '<tr>'
+            + '<td><strong>' + esc(i.app) + '</strong></td>'
+            + '<td class="mono">' + esc(i.instanceId) + '</td>'
+            + '<td>' + esc(i.hostName) + '<br><span class="muted mono">' + esc(i.ipAddr) + '</span></td>'
+            + '<td class="mono">' + esc(i.port) + '</td>'
+            + '<td><span class="status ' + statusClass + '">' + esc(i.status) + '</span>'
+            + (i.overriddenStatus && i.overriddenStatus !== 'UNKNOWN' ? ' <span class="muted">(override ' + esc(i.overriddenStatus) + ')</span>' : '')
+            + '</td>'
+            + '<td>' + esc(formatAge(i.leaseAgeMs)) + '</td>'
+            + '<td class="mono" style="max-width:260px;word-break:break-all">' + esc(metadataText(i.metadata)) + '</td>'
+            + '</tr>';
+        }).join('')
+      + '</tbody></table>';
+  }
+
+  function load() {
+    var container = document.getElementById('instances');
+    container.innerHTML = '<div class="muted">加载中…</div>';
+    fetch('/api/plugins/eureka/instances', { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(render)
+      .catch(function (err) {
+        container.innerHTML = '<div class="status err">加载失败：' + esc(err.message) + '</div>';
+      });
+  }
+
+  document.getElementById('refresh-btn').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>
