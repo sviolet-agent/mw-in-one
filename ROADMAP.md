@@ -13,7 +13,7 @@
 | 模块 id | 中间件 / 形态 | 状态 | 模块文档 |
 | --- | --- | --- | --- |
 | `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表） | 开发中 | [docs/modules/eureka.md](docs/modules/eureka.md) |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页） | 开发中 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `redis-8` | Redis（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson） | 开发中 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
 
 平台骨架（core + app + 索引页 + 清单 + 条件打包 + 启动脚本）：已完成。

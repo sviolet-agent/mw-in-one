@@ -25,6 +25,12 @@ sim:
   plugins:
     apollo-3:
       enabled: true
+      # Apollo Config Service ports (all share one in-memory config store).
+      config-service-ports: [8080]
+      # Apollo Admin Service ports (meta discovery only; edit configs on the index page).
+      admin-service-ports: [8090]
+      # /notifications/v2 long-poll timeout in milliseconds (must stay below the client's 90s read timeout).
+      long-poll-timeout-ms: 60000
     eureka:
       enabled: true
     redis-8:

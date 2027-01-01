@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Apollo 配置管理 · mw-in-one</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">ap</div>
+    <div class="brand-text">
+      <h1>Apollo 配置管理 <span class="pill">apollo-3</span></h1>
+      <p>填写 appId / cluster / namespace，编辑配置并发布；发布即产生新 release 并通知长轮询客户端</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <a class="btn ghost" href="/pages/apollo-3/index.html">刷新列表</a>
+    <a class="btn" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main class="container">
+  <div class="notice">
+    配置只保存在内存中，重启即丢失。namespace 无后缀或以 <code>.properties</code> 结尾时按 <code>key=value</code> 解析返回；
+    以 <code>.yaml</code> / <code>.yml</code> / <code>.json</code> / <code>.txt</code> / <code>.xml</code> 结尾时按原文保存，客户端通过 <code>configurations.content</code> 读取。
+  </div>
+
+  <div class="admin-layout">
+    <aside class="panel">
+      <h2>配置列表</h2>
+      <div id="config-list"><div class="muted">加载中…</div></div>
+    </aside>
+
+    <section class="panel">
+      <h2 id="form-title">新建配置</h2>
+      <div class="form-grid">
+        <label class="field">appId
+          <input id="appId" type="text" value="my-app" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">cluster
+          <input id="cluster" type="text" value="default" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">namespace
+          <input id="namespace" type="text" value="application" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <label class="field" style="margin-top:12px">配置内容
+        <textarea id="content" spellcheck="false" placeholder="例如：&#10;greeting.message=hello&#10;feature.enabled=true"></textarea>
+      </label>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="publish-btn" type="button">保存并发布</button>
+        <button class="btn" id="new-btn" type="button">新建配置</button>
+        <span class="spacer"></span>
+        <span id="status" class="status"></span>
+      </div>
+      <p class="muted" id="release-info" style="margin:8px 0 0;font-size:12px"></p>
+    </section>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var API = '/api/plugins/apollo-3/configs';
+  var configs = [];
+  var selectedKey = null;
+
+  var appIdInput = document.getElementById('appId');
+  var clusterInput = document.getElementById('cluster');
+  var namespaceInput = document.getElementById('namespace');
+  var contentInput = document.getElementById('content');
+  var listEl = document.getElementById('config-list');
+  var statusEl = document.getElementById('status');
+  var releaseEl = document.getElementById('release-info');
+  var formTitle = document.getElementById('form-title');
+
+  function esc(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function keyOf(c) {
+    return c.appId + '\u0000' + c.cluster + '\u0000' + c.namespace;
+  }
+
+  function configPath(appId, cluster, namespace) {
+    return API + '/' + encodeURIComponent(appId) + '/' + encodeURIComponent(cluster) + '/' + encodeURIComponent(namespace);
+  }
+
+  function setStatus(message, cls) {
+    statusEl.textContent = message || '';
+    statusEl.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function formatTime(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function renderList() {
+    if (!configs.length) {
+      listEl.innerHTML = '<div class="muted">还没有已发布的配置。填写右侧表单后点击“保存并发布”。</div>';
+      return;
+    }
+    listEl.innerHTML = '<ul class="config-list">' + configs.map(function (c) {
+      var active = selectedKey === keyOf(c) ? ' active' : '';
+      return '<li class="config-item' + active + '" data-key="' + esc(keyOf(c)) + '">'
+        + '<div class="config-name">' + esc(c.appId) + ' / ' + esc(c.cluster) + ' / ' + esc(c.namespace) + '</div>'
+        + '<div class="config-meta">' + esc(c.formatName) + ' · ' + esc(c.size) + ' 字符 · ' + esc(formatTime(c.updatedAt)) + '</div>'
+        + '</li>';
+    }).join('') + '</ul>';
+  }
+
+  function getExact(appId, cluster, namespace) {
+    for (var i = 0; i < configs.length; i++) {
+      var c = configs[i];
+      if (c.appId === appId && c.cluster === cluster && c.namespace === namespace) return c;
+    }
+    return null;
+  }
+
+  function loadList(preferKey) {
+    return fetch(API, { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        configs = data || [];
+        if (preferKey) {
+          selectedKey = preferKey;
+          var found = configs.filter(function (c) { return keyOf(c) === preferKey; })[0];
+          if (found) fillForm(found);
+        } else if (configs.length && selectedKey === null) {
+          selectedKey = keyOf(configs[0]);
+          fillForm(configs[0]);
+        }
+        renderList();
+      })
+      .catch(function (err) {
+        listEl.innerHTML = '<div class="status err">加载失败：' + esc(err.message) + '</div>';
+      });
+  }
+
+  function fillForm(config) {
+    appIdInput.value = config.appId;
+    clusterInput.value = config.cluster;
+    namespaceInput.value = config.namespace;
+    contentInput.value = config.content || '';
+    formTitle.textContent = '编辑配置';
+    releaseEl.textContent = 'releaseKey: ' + config.releaseKey + ' · 更新时间: ' + formatTime(config.updatedAt);
+  }
+
+  function selectConfig(key) {
+    var found = configs.filter(function (c) { return keyOf(c) === key; })[0];
+    if (!found) return;
+    selectedKey = key;
+    setStatus('', '');
+    fetch(configPath(found.appId, found.cluster, found.namespace), { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (detail) {
+        fillForm(detail);
+        renderList();
+      })
+      .catch(function (err) { setStatus('读取配置失败：' + err.message, 'err'); });
+  }
+
+  function newConfig() {
+    selectedKey = null;
+    formTitle.textContent = '新建配置';
+    contentInput.value = '';
+    releaseEl.textContent = '';
+    setStatus('', '');
+    renderList();
+    appIdInput.focus();
+  }
+
+  function publish() {
+    var appId = appIdInput.value.trim();
+    var cluster = clusterInput.value.trim();
+    var namespace = namespaceInput.value.trim();
+    if (!appId || !cluster || !namespace) {
+      setStatus('appId / cluster / namespace 都不能为空', 'err');
+      return;
+    }
+    var url = configPath(appId, cluster, namespace);
+    setStatus('发布中…', '');
+    fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ content: contentInput.value })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+          return body;
+        });
+      })
+      .then(function (detail) {
+        var key = keyOf(detail);
+        selectedKey = key;
+        fillForm(detail);
+        setStatus('已发布', 'ok');
+        return loadList(key);
+      })
+      .catch(function (err) { setStatus('发布失败：' + err.message, 'err'); });
+  }
+
+  listEl.addEventListener('click', function (event) {
+    var item = event.target.closest('[data-key]');
+    if (item) selectConfig(item.getAttribute('data-key'));
+  });
+  document.getElementById('publish-btn').addEventListener('click', publish);
+  document.getElementById('new-btn').addEventListener('click', newConfig);
+  document.addEventListener('keydown', function (event) {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') publish();
+  });
+
+  loadList(null);
+})();
+</script>
+</body>
+</html>

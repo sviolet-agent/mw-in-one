@@ -20,6 +20,10 @@ public final class PresentationContext {
         return host;
     }
 
+    public PluginRuntime runtime() {
+        return runtime;
+    }
+
     public int port(String nodeKey) {
         return runtime.port(nodeKey);
     }

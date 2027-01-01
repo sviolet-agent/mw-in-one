@@ -8,7 +8,7 @@
 
 | 模块 | 说明 | 状态 | 文档 |
 | --- | --- | --- | --- |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、多 Config Service 端口、简易管理页） | 开发中 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、多 Config Service 端口、简易管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `eureka` | Eureka 注册中心（REST JSON+XML、注册/续约/查询/增量/下线、多端口共享注册表） | 开发中 | [docs/modules/eureka.md](docs/modules/eureka.md) |
 | `redis-8` | Redis（单机 / 哨兵 / Cluster；RESP2+RESP3；常用数据结构、TTL、Pub/Sub、Lua/Redisson） | 开发中 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
 
