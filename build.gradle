@@ -1,0 +1,111 @@
+// Gradle Advanced Modularity | Gradle 高级模块化
+// [DO NOT MODIFY] Initialization script before build
+// [请勿修改] 构建前的初始化脚本
+apply from: 'gradle/advanced-modularity/before-build.gradle'
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// 配置
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+buildscript {
+
+    ext {
+        // Load version properties shared by every module
+        def customProperties = new Properties()
+        file("gradle-version.properties").withInputStream { stream -> customProperties.load(stream) }
+        customProperties.each {
+            rootProject.extensions.add("$it.key", it.value)
+        }
+    }
+
+    repositories {
+        maven { url = 'https://maven.aliyun.com/repository/central' }
+        mavenCentral()
+        maven { url = 'https://plugins.gradle.org/m2/' }
+    }
+
+    dependencies {
+        // Gradle Advanced Modularity scripts are written in Groovy
+        classpath localGroovy()
+        classpath "org.springframework.boot:spring-boot-gradle-plugin:$version_spring_boot"
+    }
+
+}
+
+allprojects {
+
+    group = project_group_id
+    version = project_version
+
+    repositories {
+        maven { url = 'https://maven.aliyun.com/repository/central' }
+        mavenCentral()
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+        options.encoding = 'UTF-8'
+        // Spring MVC / configuration binding rely on parameter names
+        options.compilerArgs += ['-parameters']
+    }
+
+    tasks.withType(Jar).configureEach {
+        manifest {
+            attributes(
+                'Implementation-Title': project.name,
+                'Implementation-Version': project.version
+            )
+        }
+    }
+
+    // Do not publish Gradle module metadata (Gradle 6+ default); irrelevant for an application build
+    tasks.withType(GenerateModuleMetadata).configureEach {
+        enabled = false
+    }
+
+}
+
+// Shared configuration by project group (apps / modules / plugins)
+apply from: 'build-common.gradle'
+
+// Guard: official client libraries must stay on the test classpath only
+tasks.register('verifyRuntimeDependencies') {
+    group = 'verification'
+    description = 'Fails when a runtime classpath contains an official middleware client library.'
+    doLast {
+        def forbiddenGroups = [
+            'com.ctrip.framework.apollo',
+            'com.netflix.eureka',
+            'com.netflix.discovery',
+            'redis.clients',
+            'io.lettuce',
+            'org.redisson',
+            'org.springframework.cloud',
+            'org.apache.curator',
+            'org.apache.zookeeper',
+            'org.apache.kafka',
+            'org.apache.rocketmq',
+            'com.alibaba.nacos',
+            'io.grpc'
+        ] as Set
+        def violations = []
+        def projects = rootProject.subprojects.findAll {
+            it.configurations.findByName('runtimeClasspath') != null
+        }
+        projects.each { p ->
+            def resolved = p.configurations.runtimeClasspath.incoming.resolutionResult
+            resolved.allComponents.each { component ->
+                def id = component.id
+                if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                    if (forbiddenGroups.contains(id.group)) {
+                        violations << "${p.path}: ${id.displayName}"
+                    }
+                }
+            }
+        }
+        if (!violations.isEmpty()) {
+            throw new GradleException("Official client libraries must only be declared as test dependencies:\n  " + violations.unique().join('\n  '))
+        }
+        logger.lifecycle('Runtime dependency check passed: no official middleware client libraries on runtime classpaths.')
+    }
+}

@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: mw-in-one
+  main:
+    banner-mode: off
+
+# Index page / management server port
+server:
+  port: 1234
+  tomcat:
+    threads:
+      max: 32
+      min-spare: 2
+  error:
+    include-message: always
+    whitelabel:
+      enabled: false
+
+logging:
+  level:
+    root: INFO
+    org.apache.catalina: WARN
+    org.apache.coyote: WARN
+    org.apache.tomcat: WARN
+    io.netty: WARN
+    io.mwone: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level %logger{24} - %msg%n"
+
+# Platform defaults. Each plugin is enabled by default when packaged; override any value
+# in the external config/application.yml file next to the distribution.
+sim:
+  # Force the host used in generated addresses (e.g. 192.168.1.20). Empty = derive from request Host.
+  advertised-host: ""
+  # Added to every plugin base port (index port is unaffected).
+  port-offset: 0
+
+  plugins:
+    apollo-3:
+      enabled: true
+    eureka:
+      enabled: true
+    redis-8:
+      enabled: true

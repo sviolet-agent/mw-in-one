@@ -1,0 +1,27 @@
+# mw-in-one 路线图
+
+> 本文件只记录长期计划与模块进度；会话过程与临时细节只放在 `.harness-temp/`（不进入交付物）。
+
+## 定位回顾
+
+- 单进程、多端口、按需模拟常用中间件，降低本地开发时的内存占用。
+- 只模拟客户端视角的服务端行为，锁定客户端版本线；集群形态仅为地址级模拟（共享状态，不做复制/选主/故障转移）。
+- 一个 fat jar + `bin/mw-in-one.sh|.bat` + 外置 `config/application.yml`；索引页默认 1234 端口，提供 `/llms.txt` 与 `/api/manifest`。
+
+## 模块状态
+
+| 模块 id | 中间件 / 形态 | 状态 | 模块文档 |
+| --- | --- | --- | --- |
+| `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表） | 开发中 | [docs/modules/eureka.md](docs/modules/eureka.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页） | 开发中 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `redis-8` | Redis（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson） | 开发中 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
+
+平台骨架（core + app + 索引页 + 清单 + 条件打包 + 启动脚本）：已完成。
+
+## 后续计划（方案待定）
+
+- **近期**：ZooKeeper（仅服务注册发现场景，3.x 服务端线，Curator/客户端回归）。
+- **中期**：XXL-JOB 3.x（手动触发型调度中心）、RocketMQ（Remoting 协议线，NameServer+Broker 角色）。
+- **远期**：Kafka（精简场景）、Nacos 3.x、RocketMQ gRPC。
+
+新增模块原则上单独开会话：先确认详细规格与锁定客户端版本，再开发、回归、写文档、提交。

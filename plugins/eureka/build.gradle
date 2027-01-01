@@ -1,0 +1,9 @@
+dependencies {
+    implementation project(':core')
+    // JSON + XML serialization for the Eureka REST API (both media types are supported)
+    implementation 'tools.jackson.dataformat:jackson-dataformat-xml'
+
+    // Official Spring Cloud Netflix Eureka client: test-only, never packaged
+    testImplementation platform("org.springframework.cloud:spring-cloud-dependencies:$version_spring_cloud")
+    testImplementation 'org.springframework.cloud:spring-cloud-starter-netflix-eureka-client'
+}

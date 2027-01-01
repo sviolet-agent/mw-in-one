@@ -1,0 +1,7 @@
+dependencies {
+    // Web/HTTP layer: one embedded Tomcat serving the index page and every HTTP middleware connector
+    api 'org.springframework.boot:spring-boot-starter-webmvc'
+    // Binary-protocol plugins (Redis, and later ZooKeeper/Kafka/RocketMQ) share this Netty baseline
+    api 'io.netty:netty-handler'
+    api 'io.netty:netty-codec'
+}

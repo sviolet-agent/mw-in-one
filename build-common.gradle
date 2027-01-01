@@ -1,0 +1,78 @@
+///////////////////////////////////////////////////////////////////////////////////////////////
+// Shared configuration by project group
+///////////////////////////////////////////////////////////////////////////////////////////////
+
+def configureTest = { project ->
+    project.tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        // Keep test output in the build directory so local runs never pollute the workspace
+        systemProperty 'java.io.tmpdir', project.layout.buildDirectory.dir('tmp').get().asFile.absolutePath
+        testLogging {
+            events 'failed', 'skipped'
+            exceptionFormat 'full'
+            showStandardStreams = false
+        }
+    }
+}
+
+// Spring Boot application (the single runnable fat jar)
+configure(subprojects.findAll { it.PROJECT_GROUP == 'apps' }) {
+
+    apply plugin: 'java'
+    apply plugin: 'org.springframework.boot'
+
+    java {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+
+    tasks.named('bootJar') {
+        archiveFileName = 'mw-in-one.jar'
+    }
+
+    tasks.named('jar') {
+        enabled = false
+    }
+
+    configureTest(it)
+
+    tasks.named('check') {
+        dependsOn ':verifyRuntimeDependencies'
+    }
+
+    dependencies {
+        implementation platform("org.springframework.boot:spring-boot-dependencies:$version_spring_boot")
+        testImplementation platform("org.springframework.boot:spring-boot-dependencies:$version_spring_boot")
+        testImplementation 'org.springframework.boot:spring-boot-starter-test'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+}
+
+// Java library modules (core + plugins)
+configure(subprojects.findAll { it.PROJECT_GROUP in ['modules', 'plugins'] }) {
+
+    apply plugin: 'java-library'
+
+    java {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+
+    configureTest(it)
+
+    dependencies {
+        api platform("org.springframework.boot:spring-boot-dependencies:$version_spring_boot")
+        testImplementation 'org.springframework.boot:spring-boot-starter-test'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+}

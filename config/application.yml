@@ -1,0 +1,31 @@
+# mw-in-one external configuration (optional).
+#
+# Spring Boot automatically reads ./config/application.yml (or ./config/application.properties)
+# from the working directory you launch mw-in-one in. Every key below shows its default value;
+# remove or comment out anything you do not need to change.
+#
+# A plugin that is not packaged into the fat jar is silently absent; a packaged plugin is
+# enabled by default and can be switched off with sim.plugins.<id>.enabled: false.
+
+server:
+  # Index page and management server port.
+  port: 1234
+  tomcat:
+    threads:
+      max: 32
+      min-spare: 2
+
+sim:
+  # Host name / IP written into generated addresses. Empty = derive from the current request
+  # (Host / X-Forwarded-Host / Forwarded), which adapts to localhost and LAN access.
+  advertised-host: ""
+  # Added to every plugin base port (the index port above is not affected).
+  port-offset: 0
+
+  plugins:
+    apollo-3:
+      enabled: true
+    eureka:
+      enabled: true
+    redis-8:
+      enabled: true

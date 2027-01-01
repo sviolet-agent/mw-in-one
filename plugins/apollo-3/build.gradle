@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':core')
+
+    // Official Apollo Java client: test-only, never packaged (see verifyRuntimeDependencies)
+    testImplementation "com.ctrip.framework.apollo:apollo-client:$version_apollo_client"
+    testImplementation platform("org.springframework.boot:spring-boot-dependencies:$version_spring_boot")
+}

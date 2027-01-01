@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mw-in-one · 本地中间件模拟平台</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">mw</div>
+    <div class="brand-text">
+      <h1>mw-in-one <span id="version" class="pill">...</span></h1>
+      <p>本地中间件模拟平台 · 一个 JAR，按需启动多个常用中间件</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <a class="btn ghost" href="/llms.txt" target="_blank" rel="noopener">llms.txt</a>
+    <a class="btn ghost" href="/api/manifest" target="_blank" rel="noopener">manifest.json</a>
+    <button class="btn" id="refresh-btn" type="button">刷新</button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="notice">
+    <strong>本地开发模拟环境</strong>，不等同于生产中间件：数据保存在内存中，进程重启即丢失；集群形态仅为地址级模拟，多个虚拟节点共享同一份状态，不做复制、选主或故障转移。
+  </div>
+
+  <section class="hero">
+    <div>
+      <h2>已启用的中间件</h2>
+      <p class="muted">直接复制下方地址或配置片段到你的项目中；把本页地址（或 <code>/llms.txt</code>）交给 AI，即可让 AI 优先使用这些本地端点。</p>
+    </div>
+    <div class="hero-meta">
+      <span>索引地址</span>
+      <code id="index-url">...</code>
+    </div>
+  </section>
+
+  <div id="plugins" class="plugin-grid">
+    <div class="loading">正在加载…</div>
+  </div>
+</main>
+
+<footer class="footer">
+  <span>mw-in-one · 本地模拟环境 · 所有服务运行在同一个进程中</span>
+</footer>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>

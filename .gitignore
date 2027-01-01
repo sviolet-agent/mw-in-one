@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+/build/
+*/build/
+*/*/build/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+/out/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Agent / local scratch space (never part of deliverables)
+/.harness-temp/
+# Local agent instructions (not part of deliverables; use _AGENTS.md)
+/AGENTS.md

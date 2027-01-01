@@ -1,0 +1,10 @@
+dependencies {
+    implementation project(':core')
+    // Pure-Java Lua 5.2 runtime used to serve EVAL/EVALSHA (required by Redisson)
+    implementation "org.luaj:luaj-jse:$version_luaj"
+
+    // Official Redis clients: test-only, never packaged
+    testImplementation 'redis.clients:jedis'
+    testImplementation 'io.lettuce:lettuce-core'
+    testImplementation "org.redisson:redisson:$version_redisson"
+}

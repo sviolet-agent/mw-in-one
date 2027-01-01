@@ -1,0 +1,43 @@
+dependencies {
+    implementation project(':core')
+
+    // Plugins are loaded from their own jars (Spring AutoConfiguration.imports), so the app
+    // never compiles against a plugin implementation. Choose which ones are packaged with
+    //   ./gradlew :app:bootJar -PmwPlugins=apollo-3,eureka
+    // (default: every plugin project present in settings.json).
+    def availablePlugins = ['apollo-3', 'eureka', 'redis-8'].findAll { rootProject.findProject(":$it") != null }
+    def requested = findProperty('mwPlugins') == null
+            ? availablePlugins
+            : findProperty('mwPlugins').toString().split(',').collect { it.trim() }.findAll { it }
+    requested.each { plugin ->
+        if (!availablePlugins.contains(plugin)) {
+            throw new GradleException("Unknown plugin '$plugin' in -PmwPlugins. Available: ${availablePlugins}")
+        }
+        runtimeOnly project(":$plugin")
+    }
+}
+
+tasks.register('dist', Sync) {
+    group = 'distribution'
+    description = 'Assembles the runnable distribution: fat jar, launch scripts, external config and docs.'
+    dependsOn tasks.named('bootJar')
+    into layout.buildDirectory.dir("dist/mw-in-one-${project.version}")
+    from(layout.buildDirectory.dir('libs')) {
+        include 'mw-in-one.jar'
+    }
+    from(rootProject.file('bin')) { into 'bin' }
+    from(rootProject.file('config')) { into 'config' }
+    from(rootProject.file('README.md'))
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('ROADMAP.md'))
+    from(rootProject.file('docs')) { into 'docs' }
+}
+
+tasks.register('distZip', Zip) {
+    group = 'distribution'
+    description = 'Zips the runnable distribution produced by :app:dist.'
+    dependsOn tasks.named('dist')
+    archiveFileName = "mw-in-one-${project.version}.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist')
+    from layout.buildDirectory.dir("dist/mw-in-one-${project.version}")
+}

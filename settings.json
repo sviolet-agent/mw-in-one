@@ -1,0 +1,13 @@
+{
+  "apps": {
+    "app": "apps/app"
+  },
+  "modules": {
+    "core": "modules/core"
+  },
+  "plugins": {
+    "apollo-3": "plugins/apollo-3",
+    "eureka": "plugins/eureka",
+    "redis-8": "plugins/redis-8"
+  }
+}
