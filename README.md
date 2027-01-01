@@ -31,7 +31,7 @@
 # 运行时依赖校验（官方客户端库只能出现在测试依赖中）
 ./gradlew --no-daemon verifyRuntimeDependencies
 
-# 发行目录/压缩包：jar + 启动脚本 + 外置配置 + 文档
+# 发行目录/压缩包：jar + 启动脚本 + 外置配置 + 文档; 输出路径: C:\Users\ctf\Desktop\AI-Projects\dsh\mw-in-one\apps\app\build\dist
 ./gradlew --no-daemon :app:dist
 ./gradlew --no-daemon :app:distZip
 ```
@@ -52,6 +52,9 @@ Windows 上用 Bash 执行 wrapper 时按需加 `MSYS_NO_PATHCONV=1`；也可直
 
 # Windows
 bin\mw-in-one.bat
+
+# [仅限Linux] 将mw-in-one配置为系统服务自启动
+sudo sh ./bin/mw-in-one.sh
 ```
 
 - 索引页：<http://localhost:1234/>
@@ -80,7 +83,7 @@ config/               外置配置示例（随发行包分发）
 bin/                  启动脚本
 docs/modules/         模块文档（实现清单 / 不支持清单 / 已知限制 / 已验证客户端版本）
 ROADMAP.md            路线图与模块状态
-_AGENTS.md            后续迭代会话的公共提示词与开发约束
+AGENTS.md            后续迭代会话的公共提示词与开发约束
 ```
 
 ## 许可

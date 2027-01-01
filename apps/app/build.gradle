@@ -29,6 +29,10 @@ tasks.register('dist', Sync) {
         into 'bin'
         filePermissions { unix('rwxr-xr-x') }
     }
+    from(rootProject.file('bin/install-service.sh')) {
+        into 'bin'
+        filePermissions { unix('rwxr-xr-x') }
+    }
     from(rootProject.file('bin/mw-in-one.bat')) { into 'bin' }
     from(rootProject.file('config')) { into 'config' }
     from(rootProject.file('README.md'))
@@ -47,6 +51,13 @@ tasks.register('distZip', Zip) {
         exclude 'bin/mw-in-one.sh'
     }
     from(layout.buildDirectory.file("dist/mw-in-one-${project.version}/bin/mw-in-one.sh")) {
+        into 'bin'
+        filePermissions { unix('rwxr-xr-x') }
+    }
+    from(layout.buildDirectory.dir("dist/mw-in-one-${project.version}")) {
+        exclude 'bin/install-service.sh'
+    }
+    from(layout.buildDirectory.file("dist/mw-in-one-${project.version}/bin/install-service.sh")) {
         into 'bin'
         filePermissions { unix('rwxr-xr-x') }
     }
