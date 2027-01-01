@@ -32,7 +32,7 @@ public class ApolloPlugin implements SimPlugin {
                 "apollo-3",
                 "Apollo Config Center",
                 "Apollo 3.1.0 line / apollo-client 2.6.0",
-                "In-memory Apollo Config Service: properties and text namespaces, long-polling notifications, "
+                "Apache Apollo Config Service simulator: properties and text namespaces, local file persistence, long-polling notifications, "
                         + "multiple Config/Admin Service ports sharing one store, and a simple config editor on the index server.",
                 List.of(
                         "GET /configs/{appId}/{cluster}/{namespace}: properties as key/values, yaml/yml/json/txt/xml as content, 304 on same releaseKey",
@@ -45,7 +45,7 @@ public class ApolloPlugin implements SimPlugin {
                         "Public namespaces, dataCenter/label-specific configs, incremental sync (configSyncType)",
                         "Admin Service write APIs, /configfiles/raw endpoints, access-key signatures, TLS"),
                 List.of(
-                        "Configs live in memory only and are lost on restart",
+                        "Configs persist to data/apollo/configs.json unless data-dir is blank; long-poll waiters are in memory",
                         "appId/cluster/namespace are case-sensitive; namespaces containing '/' are not supported",
                         "Long-poll timeout defaults to 60s; HTTP is plain, no authentication"),
                 10);
@@ -116,7 +116,7 @@ public class ApolloPlugin implements SimPlugin {
                                 + "\napollo.bootstrap.enabled=true\napollo.bootstrap.namespaces=application"));
 
         String summary = configNodes.size() + " 个 Config Service 端口、"
-                + adminNodes.size() + " 个 Admin Service 端口共享同一份内存配置；任一端口的 /services/config 返回全部 Config Service 地址。";
+                + adminNodes.size() + " 个 Admin Service 端口共享同一份本地持久化配置；任一端口的 /services/config 返回全部 Config Service 地址。";
         ModeView mode = new ModeView("config-service", "Config Service", summary, endpoints, snippets);
         List<PageView> pages = List.of(new PageView("Apollo 配置管理", "/pages/apollo-3/index.html",
                 "填写 appId / cluster / namespace，编辑配置并发布"));

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -38,20 +40,31 @@ class ApolloSimulatorTest {
     private static final int CONFIG_PORT_2;
     private static final int ADMIN_PORT;
     private static final long LONG_POLL_TIMEOUT_MS = 1200L;
+    private static final Path DATA_DIR;
 
     static {
         int[] ports = TestPorts.allocate(3);
         CONFIG_PORT_1 = ports[0];
         CONFIG_PORT_2 = ports[1];
         ADMIN_PORT = ports[2];
+        DATA_DIR = tempDir();
     }
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("server.port", () -> "0");
+        registry.add("sim.plugins.apollo-3.data-dir", () -> DATA_DIR.toString());
         registry.add("sim.plugins.apollo-3.config-service-ports", () -> CONFIG_PORT_1 + "," + CONFIG_PORT_2);
         registry.add("sim.plugins.apollo-3.admin-service-ports", () -> String.valueOf(ADMIN_PORT));
         registry.add("sim.plugins.apollo-3.long-poll-timeout-ms", () -> String.valueOf(LONG_POLL_TIMEOUT_MS));
+    }
+
+    private static Path tempDir() {
+        try {
+            return Files.createTempDirectory("mw-apollo-sim-test-");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Autowired

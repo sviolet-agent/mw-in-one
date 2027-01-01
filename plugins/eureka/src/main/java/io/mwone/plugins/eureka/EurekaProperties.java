@@ -14,7 +14,7 @@ public class EurekaProperties {
     /**
      * Eureka Server ports. All of them share one in-memory registry and delta queue.
      */
-    private List<Integer> ports = new ArrayList<>(List.of(8761));
+    private List<Integer> ports = new ArrayList<>(List.of(8761, 8762));
 
     /**
      * Fixed lease duration: an instance that has not renewed for this long is evicted.

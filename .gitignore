@@ -19,5 +19,7 @@ Thumbs.db
 
 # Agent / local scratch space (never part of deliverables)
 /.harness-temp/
+# Runtime data persisted by plugins (e.g. Apollo configs under data/apollo)
+/data/
 # Local agent instructions (not part of deliverables; use _AGENTS.md)
 /AGENTS.md

@@ -4,6 +4,7 @@ import io.mwone.core.autoconfigure.MwCoreAutoConfiguration;
 import io.mwone.core.config.SimProperties;
 import io.mwone.core.plugin.PluginRegistry;
 import io.mwone.core.plugin.SimPlugin;
+import java.nio.file.Path;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -19,8 +20,12 @@ import org.springframework.context.annotation.Bean;
 public class ApolloAutoConfiguration {
 
     @Bean
-    public ApolloConfigStore apolloConfigStore() {
-        return new ApolloConfigStore();
+    public ApolloConfigStore apolloConfigStore(ApolloProperties properties) {
+        String dataDir = properties.getDataDir();
+        if (dataDir == null || dataDir.isBlank()) {
+            return new ApolloConfigStore();
+        }
+        return new ApolloConfigStore(Path.of(dataDir.trim()));
     }
 
     @Bean

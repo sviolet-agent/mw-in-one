@@ -13,7 +13,7 @@ public class RedisProperties {
     /**
      * Deployment shape: standalone | sentinel | cluster. Only the selected shape listens.
      */
-    private String mode = "standalone";
+    private String mode = "sentinel";
 
     /** Port of the standalone node. */
     private int port = 6379;

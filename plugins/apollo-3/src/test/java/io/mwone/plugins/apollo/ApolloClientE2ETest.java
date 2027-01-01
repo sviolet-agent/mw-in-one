@@ -3,6 +3,8 @@ package io.mwone.plugins.apollo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import com.ctrip.framework.apollo.Config;
 import com.ctrip.framework.apollo.ConfigFile;
 import com.ctrip.framework.apollo.ConfigService;
@@ -36,11 +38,13 @@ class ApolloClientE2ETest {
 
     private static final int CONFIG_PORT;
     private static final int ADMIN_PORT;
+    private static final Path DATA_DIR;
 
     static {
         int[] ports = TestPorts.allocate(2);
         CONFIG_PORT = ports[0];
         ADMIN_PORT = ports[1];
+        DATA_DIR = tempDir();
         // The Apollo client reads these from JVM system properties; they must be set before
         // the client's static singletons are initialized.
         System.setProperty("app.id", "apollo-e2e-app");
@@ -52,9 +56,18 @@ class ApolloClientE2ETest {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("server.port", () -> "0");
+        registry.add("sim.plugins.apollo-3.data-dir", () -> DATA_DIR.toString());
         registry.add("sim.plugins.apollo-3.config-service-ports", () -> String.valueOf(CONFIG_PORT));
         registry.add("sim.plugins.apollo-3.admin-service-ports", () -> String.valueOf(ADMIN_PORT));
         registry.add("sim.plugins.apollo-3.long-poll-timeout-ms", () -> "1500");
+    }
+
+    private static Path tempDir() {
+        try {
+            return Files.createTempDirectory("mw-apollo-e2e-test-");
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Autowired

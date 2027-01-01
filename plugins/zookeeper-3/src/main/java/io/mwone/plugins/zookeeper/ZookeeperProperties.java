@@ -13,7 +13,7 @@ public class ZookeeperProperties {
     private boolean enabled = true;
 
     /** Client ports of the single node or of a multi-port ensemble sharing one in-memory state. */
-    private List<Integer> ports = new ArrayList<>(List.of(2181));
+    private List<Integer> ports = new ArrayList<>(List.of(2181, 2182, 2183));
 
     /** Lower bound for the client-requested session timeout. */
     private int minSessionTimeoutMs = 1000;

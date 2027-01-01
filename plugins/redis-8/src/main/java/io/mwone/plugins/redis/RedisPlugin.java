@@ -18,11 +18,15 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.util.concurrent.DefaultThreadFactory;
 import java.util.ArrayList;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Redis 8 plugin: standalone, sentinel or cluster deployment shape over one shared engine.
  */
 public class RedisPlugin implements SimPlugin {
+
+    private static final Logger LOG = LoggerFactory.getLogger(RedisPlugin.class);
 
     private final RedisProperties properties;
     private final SimProperties simProperties;
@@ -124,6 +128,10 @@ public class RedisPlugin implements SimPlugin {
         List<RedisNode> nodes = buildNodes(runtime);
         engine.setNodes(nodes);
         engine.startScheduler();
+        LOG.info("Redis 8 simulator starting: mode={}, nodes={}", RedisMode.parse(properties.getMode()),
+                runtime.nodes().stream()
+                        .map(n -> n.key() + ":" + n.port())
+                        .toList());
         boss = new NioEventLoopGroup(1, new DefaultThreadFactory("redis-mw-boss", true));
         worker = new NioEventLoopGroup(2, new DefaultThreadFactory("redis-mw-io", true));
         try {

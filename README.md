@@ -2,15 +2,15 @@
 
 面向本地开发的**单进程多端口中间件模拟平台**：只启动一个 JAR，就能在最小资源占用下模拟 Eureka、Apollo、Redis、XXL-JOB、ZooKeeper、RocketMQ 等常用中间件，免去本地为一堆中间件单独起进程/容器。
 
-> 这是本地开发模拟环境，**不是生产中间件**：数据保存在内存中、重启即丢；集群形态只是地址级模拟，多个虚拟节点共享同一份状态，不做复制、选主或故障转移。不支持的操作会返回协议标准错误，不会静默成功。
+> 这是本地开发模拟环境，**不是生产中间件**：除 Apollo 配置默认持久化到 `data/apollo/configs.json` 外，其余数据保存在内存中、重启即丢；集群形态只是地址级模拟，多个虚拟节点共享同一份状态，不做复制、选主或故障转移。不支持的操作会返回协议标准错误，不会静默成功。
 
 ## 模块
 
 | 模块 | 说明 | 状态 | 文档 |
 | --- | --- | --- | --- |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、多 Config Service 端口、简易管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
-| `eureka` | Eureka 注册中心（REST JSON+XML、注册/续约/查询/增量/下线、多端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
-| `redis-8` | Redis 8.6.10 线（单机 / 哨兵 / Cluster；RESP2+RESP3；常用数据结构、TTL、Pub/Sub、事务、Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、本地 `data/apollo` 持久化、多 Config Service 端口、简易管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `eureka` | Eureka 注册中心（REST JSON+XML、注册/续约/查询/增量/下线、默认 2 端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
+| `redis-8` | Redis 8.6.10 线（默认哨兵 / 单机 / Cluster；RESP2+RESP3；常用数据结构、TTL、Pub/Sub、事务、Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
 | `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/xxl-job/**` 自动化触发接口） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
 | `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、持久/临时/顺序节点、一次性与持久/递归 watch、多端口 ensemble 地址外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
 | `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker；发送、长轮询消费、Tag 客户端过滤、位点、心跳/消费者组） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
@@ -47,7 +47,7 @@ Windows 上用 Bash 执行 wrapper 时按需加 `MSYS_NO_PATHCONV=1`；也可直
 ## 运行
 
 ```bash
-# Linux / macOS / Git Bash（在工程根目录或发行包根目录执行，以读取 ./config/application.yml）
+# Linux / macOS / Git Bash（脚本会自动切到工程根目录/发行包根目录，从任意目录调用都会读取该目录下的 config/application.yml）
 ./bin/mw-in-one.sh
 
 # Windows
@@ -56,7 +56,8 @@ bin\mw-in-one.bat
 
 - 索引页：<http://localhost:1234/>
 - 给 AI 的清单：<http://localhost:1234/llms.txt>（JSON 版：`/api/manifest`）
-- 外置配置：`config/application.yml`（或 `config/application.properties`），默认值见该文件与各模块文档
+- 外置配置：应用根目录的 `config/application.yml`（或 `config/application.properties`），启动脚本自动切到应用根目录后再启动；默认值见该文件与各模块文档
+- 默认端口形态：Redis 默认哨兵（6379/6380 + 26379-26381）、Eureka 默认 2 端口（8761/8762）、ZooKeeper 默认 3 端口（2181/2182/2183）；Apollo 配置持久化在 `data/apollo/configs.json`
 - JVM 参数：通过环境变量 `JAVA_OPTS` 覆盖（默认 `-Xms64m -Xmx384m`）；也可用 `MW_JAR` 指定 jar 路径
 - 端口：索引页 `server.port`（默认 1234）；各插件端口见模块文档；支持 `sim.port-offset` 整体偏移（不含索引端口）
 - 固定地址主机：`sim.advertised-host`；留空则按访问时的 Host / `X-Forwarded-Host` / `Forwarded` 动态生成，适配内外网访问

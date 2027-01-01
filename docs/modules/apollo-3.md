@@ -4,13 +4,14 @@
 
 - 模拟 Apollo **Config Service / Admin Service**（服务端 3.1.0 协议线），供本地开发和 AI Web Coding 使用。
 - 官方客户端验证版本：`com.ctrip.framework.apollo:apollo-client:2.6.0`（Apollo 服务端 3.1.0 默认依赖 apollo-java 2.5.x，2.6.0 是其兼容升级版；客户端库只作为测试依赖）。
-- 不启动 Portal、不连 MySQL；配置保存在内存中。管理界面由索引服务器提供。
+- 不启动 Portal、不连 MySQL；已发布的配置默认持久化到本地 `data/apollo/configs.json`（重启自动加载），管理界面由索引服务器提供。
 
 ## 配置项（`sim.plugins.apollo-3.*`）
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 打包即启用；`false` 时不监听端口、不显示 |
+| `data-dir` | `data/apollo` | 本地持久化目录（`configs.json`）；相对路径按进程工作目录解析；留空则仅内存保存 |
 | `config-service-ports` | `[8080]` | Config Service 端口列表，可多个；共享同一份配置 |
 | `admin-service-ports` | `[8090]` | Admin Service 端口列表；仅提供 `/services/*` 元数据发现 |
 | `long-poll-timeout-ms` | `60000` | `/notifications/v2` 挂起超时；超时返回 304 |
@@ -47,12 +48,19 @@
 - `PUT /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`，body `{"content":"..."}`：保存并发布（新建或覆盖），返回新 releaseKey；发布后立即唤醒匹配的长轮询。
 - 命名空间字符限制：`[A-Za-z0-9._-]+`，长度 ≤ 128；内容 ≤ 2MB。
 
+### 本地持久化
+
+- 每次发布都会把全部配置原子写入 `<data-dir>/configs.json`（先写临时文件再替换），包含 `appId`、`cluster`、`namespace`、`content`、`releaseKey`、`releaseId`、`updatedAt`。
+- 启动时自动读取该文件并恢复配置与 release 序号；文件不存在时以空配置启动。文件损坏时记录告警并忽略损坏项，不会阻止启动。
+- 索引页/管理 API 的发布操作与磁盘写入一致：写盘失败会回滚本次内存变更并返回错误，不会出现“页面成功但磁盘未保存”的情况。
+- `data-dir` 留空可恢复纯内存模式；删除 `configs.json` 即可清空已持久化配置。
+
 ## 明确不做
 
 - MySQL、Apollo Portal、多环境（env）、多环境配置复制、发布历史/回滚、灰度发布、审批、权限、密钥签名。
 - 公共命名空间（public namespace）、`dataCenter`/`label` 维度配置、增量同步（`configSyncType=IncrementalSync`）。
 - Admin Service 业务接口（`/apps`、`/releases` 等）、`/configfiles/...` 系列端点。
-- 持久化：重启后配置丢失。
+- MySQL/Portal 级持久化与历史版本：只保存当前最新配置快照，不保存发布历史。
 
 ## 已知限制 / 沿用注意点
 
@@ -65,6 +73,7 @@
 
 - 官方客户端回归：`ApolloClientE2ETest`（apollo-client 2.6.0：meta 发现 → properties 读取 → 长轮询推送刷新 → YAML `ConfigFile` 内容及更新）。
 - 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源）。
+- 持久化回归：`ApolloConfigStorePersistenceTest`（发布后重启加载、releaseKey/releaseId/updatedAt 保持、YAML 命名空间、重启后序号递增、空 `data-dir` 纯内存）。
 
 ## 配置示例
 
@@ -73,6 +82,7 @@ sim:
   plugins:
     apollo-3:
       enabled: true
+      data-dir: data/apollo
       config-service-ports: [8080, 8081]
       admin-service-ports: [8090]
       long-poll-timeout-ms: 60000

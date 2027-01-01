@@ -11,12 +11,12 @@
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 打包即启用；`false` 时不监听端口、不显示 |
-| `ports` | `[8761]` | Eureka Server 端口列表，可多个；共享同一份注册表与增量队列 |
+| `ports` | `[8761, 8762]` | Eureka Server 端口列表，默认 2 个端口（模拟多节点地址）；共享同一份注册表与增量队列 |
 | `lease-expiration-duration-seconds` | `90` | 固定租约时长：超过该时长未续约即剔除 |
 | `eviction-interval-ms` | `5000` | 后台租约清理周期（读请求也会惰性清理） |
 | `delta-retention-ms` | `180000` | 增量队列保留时间（默认 3 分钟） |
 
-全局 `sim.port-offset` 会加到以上插件端口；`sim.advertised-host` 可强制地址主机名。客户端 `defaultZone` 默认形如 `http://<host>:8761/eureka/`。
+全局 `sim.port-offset` 会加到以上插件端口；`sim.advertised-host` 可强制地址主机名。客户端 `defaultZone` 默认形如 `http://<host>:8761/eureka/,http://<host>:8762/eureka/`。
 
 ## 已实现接口与特性
 
@@ -85,7 +85,7 @@ sim:
   plugins:
     eureka:
       enabled: true
-      ports: [8761]
+      ports: [8761, 8762]
       lease-expiration-duration-seconds: 90
       eviction-interval-ms: 5000
       delta-retention-ms: 180000

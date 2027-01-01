@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class ApolloProperties {
 
     /**
-     * Ports of the Apollo Config Service nodes. All of them share one in-memory config store.
+     * Ports of the Apollo Config Service nodes. All of them share one config store.
      */
     private List<Integer> configServicePorts = new ArrayList<>(List.of(8080));
 
@@ -25,6 +25,13 @@ public class ApolloProperties {
      * How long a /notifications/v2 long poll waits before answering 304 (server default 60s).
      */
     private long longPollTimeoutMs = 60_000L;
+
+    /**
+     * Local directory where published configs are persisted (one {@code configs.json} file).
+     * Relative paths resolve against the process working directory; blank keeps configs in memory
+     * only.
+     */
+    private String dataDir = "data/apollo";
 
     public List<Integer> getConfigServicePorts() {
         return configServicePorts;
@@ -48,5 +55,13 @@ public class ApolloProperties {
 
     public void setLongPollTimeoutMs(long longPollTimeoutMs) {
         this.longPollTimeoutMs = longPollTimeoutMs;
+    }
+
+    public String getDataDir() {
+        return dataDir;
+    }
+
+    public void setDataDir(String dataDir) {
+        this.dataDir = dataDir;
     }
 }

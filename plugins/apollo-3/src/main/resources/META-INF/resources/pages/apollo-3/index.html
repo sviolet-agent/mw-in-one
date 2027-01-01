@@ -23,7 +23,7 @@
 
 <main class="container">
   <div class="notice">
-    配置只保存在内存中，重启即丢失。namespace 无后缀或以 <code>.properties</code> 结尾时按 <code>key=value</code> 解析返回；
+    已发布配置默认持久化到本地 <code>data/apollo/configs.json</code>，重启自动加载（<code>sim.plugins.apollo-3.data-dir</code> 留空可改为纯内存）。namespace 无后缀或以 <code>.properties</code> 结尾时按 <code>key=value</code> 解析返回；
     以 <code>.yaml</code> / <code>.yml</code> / <code>.json</code> / <code>.txt</code> / <code>.xml</code> 结尾时按原文保存，客户端通过 <code>configurations.content</code> 读取。
   </div>
 

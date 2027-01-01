@@ -15,7 +15,7 @@
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 打包即启用；`false` 时不监听端口、不显示 |
-| `mode` | `standalone` | `standalone` / `sentinel` / `cluster`，只启动选中的形态 |
+| `mode` | `sentinel` | `standalone` / `sentinel` / `cluster`，只启动选中的形态；默认哨兵模式（1 主 1 从 + 3 哨兵） |
 | `port` | `6379` | standalone 端口 |
 | `sentinel.master-port` | `6379` | 哨兵模式 master 端口（完整数据命令） |
 | `sentinel.replica-port` | `6380` | 哨兵模式 replica 端口（完整数据命令，与 master 共享状态且可写） |
@@ -25,6 +25,7 @@
 | `cluster.ports` | `[7000, 7001, 7002]` | Cluster 节点端口列表（1~16384 个） |
 
 全局 `sim.port-offset` 会加到以上所有端口；`sim.advertised-host` 会写入 `CLUSTER NODES/SLOTS/SHARDS`、哨兵主从地址、`MOVED` 和 `INFO replication` 的主机字段；留空时取客户端连接到达本机时的本地地址。
+索引页只展示当前 `mode` 实际监听的形态；外置配置由启动脚本从应用根目录的 `config/application.yml` 读取，修改 `mode` 后需重启进程生效（启动日志会打印实际模式与节点端口）。
 
 Cluster 槽位固定均分：第 `i` 个节点（从 0 起，共 `n` 个）拥有 `floor(i*16384/n) .. floor((i+1)*16384/n)-1`；默认 3 节点为 `0-5460`、`5461-10921`、`10922-16383`。
 
@@ -206,7 +207,7 @@ sim:
   plugins:
     redis-8:
       enabled: true
-      mode: standalone        # standalone | sentinel | cluster
+      mode: sentinel          # standalone | sentinel | cluster (default sentinel)
       port: 6379
       sentinel:
         master-port: 6379

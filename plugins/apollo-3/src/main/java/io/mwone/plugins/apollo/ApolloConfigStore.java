@@ -1,6 +1,10 @@
 package io.mwone.plugins.apollo;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -12,6 +16,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.io.IOException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * In-memory Apollo configuration store shared by every Config Service / Admin Service port.
@@ -23,11 +32,32 @@ public class ApolloConfigStore {
     public static final String DEFAULT_CLUSTER = "default";
     private static final int MAX_CONTENT_LENGTH = 2 * 1024 * 1024;
     private static final String TOKEN_PATTERN = "[A-Za-z0-9._-]+";
+    private static final Logger LOG = LoggerFactory.getLogger(ApolloConfigStore.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Object monitor = new Object();
     private final Map<String, StoredConfig> configs = new LinkedHashMap<>();
     private final Set<LongPollWaiter> waiters = new LinkedHashSet<>();
+    private final Path dataDir;
+    private final Path storageFile;
     private long sequence;
+
+    /**
+     * In-memory only store (tests or when persistence is disabled).
+     */
+    public ApolloConfigStore() {
+        this((Path) null);
+    }
+
+    /**
+     * File-backed store. Published configs are atomically written to {@code <dataDir>/configs.json}
+     * and loaded back when the process starts; a null {@code dataDir} disables persistence.
+     */
+    public ApolloConfigStore(Path dataDir) {
+        this.dataDir = dataDir;
+        this.storageFile = dataDir == null ? null : dataDir.resolve("configs.json");
+        loadFromDisk();
+    }
 
     /**
      * Immutable published config.
@@ -59,15 +89,152 @@ public class ApolloConfigStore {
         List<List<ApolloNotification>> completedNotifications = new ArrayList<>();
         StoredConfig stored;
         synchronized (monitor) {
+            long previousSequence = sequence;
+            String configKey = key(a, c, n);
+            StoredConfig previous = configs.get(configKey);
             long id = ++sequence;
             long now = System.currentTimeMillis();
             String releaseKey = now + "-" + sha256Hex(text).substring(0, 16) + "-" + id;
             stored = new StoredConfig(a, c, n, format, text, releaseKey, id, now);
-            configs.put(key(a, c, n), stored);
+            configs.put(configKey, stored);
+            try {
+                persistLocked();
+            } catch (RuntimeException e) {
+                sequence = previousSequence;
+                if (previous == null) {
+                    configs.remove(configKey);
+                } else {
+                    configs.put(configKey, previous);
+                }
+                throw e;
+            }
             collectWaitersLocked(a, c, n, completedWaiters, completedNotifications);
         }
         dispatch(completedWaiters, completedNotifications);
         return stored;
+    }
+
+    private void loadFromDisk() {
+        if (storageFile == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(dataDir);
+        } catch (IOException e) {
+            throw new IllegalStateException("无法创建 Apollo 持久化目录: " + dataDir.toAbsolutePath(), e);
+        }
+        if (!Files.exists(storageFile)) {
+            return;
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(storageFile);
+            if (bytes.length == 0) {
+                return;
+            }
+            JsonNode root = MAPPER.readTree(bytes);
+            JsonNode entries = root == null ? null : root.get("configs");
+            if (entries == null || !entries.isArray()) {
+                LOG.warn("Apollo 持久化文件格式无效，忽略其内容: {}", storageFile.toAbsolutePath());
+                return;
+            }
+            for (JsonNode node : entries) {
+                try {
+                    String appId = requireToken(text(node, "appId"), "appId");
+                    String cluster = requireToken(text(node, "cluster"), "cluster");
+                    String namespace = canonicalNamespace(text(node, "namespace"));
+                    String content = text(node, "content");
+                    if (content == null) {
+                        content = "";
+                    }
+                    if (content.length() > MAX_CONTENT_LENGTH) {
+                        throw new IllegalArgumentException("配置内容超过 2MB 上限");
+                    }
+                    ConfigFormat format = ConfigFormat.fromNamespace(namespace);
+                    long releaseId = longValue(node, "releaseId");
+                    long updatedAt = longValue(node, "updatedAt");
+                    long fallbackNow = System.currentTimeMillis();
+                    if (updatedAt <= 0) {
+                        updatedAt = fallbackNow;
+                    }
+                    if (releaseId <= 0) {
+                        releaseId = ++sequence;
+                    } else {
+                        sequence = Math.max(sequence, releaseId);
+                    }
+                    String releaseKey = text(node, "releaseKey");
+                    if (releaseKey == null || releaseKey.isBlank()) {
+                        releaseKey = updatedAt + "-" + sha256Hex(content).substring(0, 16) + "-" + releaseId;
+                    }
+                    StoredConfig stored = new StoredConfig(appId, cluster, namespace, format, content,
+                            releaseKey, releaseId, updatedAt);
+                    configs.put(key(appId, cluster, namespace), stored);
+                } catch (RuntimeException e) {
+                    LOG.warn("Apollo 持久化文件中有无效配置项，已跳过: {}", e.getMessage());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("读取 Apollo 持久化文件失败，当前以空配置启动: {} ({})",
+                    storageFile.toAbsolutePath(), e.getMessage());
+        }
+    }
+
+    private void persistLocked() {
+        if (storageFile == null) {
+            return;
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("version", 1);
+        List<Map<String, Object>> entries = new ArrayList<>();
+        for (StoredConfig config : configs.values()) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("appId", config.appId());
+            entry.put("cluster", config.cluster());
+            entry.put("namespace", config.namespace());
+            entry.put("content", config.content());
+            entry.put("releaseKey", config.releaseKey());
+            entry.put("releaseId", config.releaseId());
+            entry.put("updatedAt", config.updatedAt());
+            entries.add(entry);
+        }
+        root.put("configs", entries);
+        try {
+            Files.createDirectories(dataDir);
+            byte[] bytes = MAPPER.writeValueAsBytes(root);
+            Path temp = Files.createTempFile(dataDir, "configs-", ".tmp");
+            try {
+                Files.write(temp, bytes);
+                try {
+                    Files.move(temp, storageFile, StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temp, storageFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Apollo 配置持久化失败: " + e.getMessage(), e);
+        }
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        return value == null || value.isNull() ? null : value.asString();
+    }
+
+    private static long longValue(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        if (value == null || value.isNull()) {
+            return 0L;
+        }
+        if (value.isNumber()) {
+            return value.asLong();
+        }
+        try {
+            return Long.parseLong(value.asString().trim());
+        } catch (RuntimeException e) {
+            return 0L;
+        }
     }
 
     /**

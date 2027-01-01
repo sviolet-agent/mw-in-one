@@ -15,7 +15,7 @@
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 插件开关；关闭后不监听端口、不出现在索引页与清单 |
-| `ports` | `[2181]` | 客户端端口列表；多个端口构成 ensemble 地址外观，共享同一份数据树、会话表与 watch 表 |
+| `ports` | `[2181, 2182, 2183]` | 客户端端口列表，默认 3 个端口模拟三节点 ensemble 地址；共享同一份数据树、会话表与 watch 表 |
 | `min-session-timeout-ms` | `1000` | 客户端请求会话超时的下限（协商超时会被夹在该范围内） |
 | `max-session-timeout-ms` | `60000` | 客户端请求会话超时的上限 |
 | `session-sweep-interval-ms` | `200` | 会话过期扫描间隔 |
@@ -66,14 +66,14 @@
 spring:
   cloud:
     zookeeper:
-      connect-string: localhost:2181
+      connect-string: localhost:2181,localhost:2182,localhost:2183
       enabled: true
 ```
 
 或 properties：
 
 ```properties
-spring.cloud.zookeeper.connect-string=localhost:2181
+spring.cloud.zookeeper.connect-string=localhost:2181,localhost:2182,localhost:2183
 spring.cloud.zookeeper.enabled=true
 ```
 
@@ -81,14 +81,14 @@ spring.cloud.zookeeper.enabled=true
 
 ```java
 // Curator
-CuratorFramework client = CuratorFrameworkFactory.newClient("localhost:2181", new ExponentialBackoffRetry(100, 3));
+CuratorFramework client = CuratorFrameworkFactory.newClient("localhost:2181,localhost:2182,localhost:2183", new ExponentialBackoffRetry(100, 3));
 client.start();
 
 // 原生客户端
-ZooKeeper zk = new ZooKeeper("localhost:2181", 4000, event -> { });
+ZooKeeper zk = new ZooKeeper("localhost:2181,localhost:2182,localhost:2183", 4000, event -> { });
 ```
 
-多端口 ensemble 外观示例：`localhost:2181,localhost:2182,localhost:2183`。
+多端口 ensemble 共享同一份数据、会话与 watch 表；默认即开启 `2181,2182,2183` 三个端口。
 
 ### 健康检查
 

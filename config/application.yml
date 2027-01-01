@@ -25,7 +25,10 @@ sim:
   plugins:
     apollo-3:
       enabled: true
-      # Apollo Config Service ports (all share one in-memory config store).
+      # Local persistence directory for published configs (configs.json under this directory).
+      # Relative paths resolve against the process working directory; blank = memory only.
+      data-dir: data/apollo
+      # Apollo Config Service ports (all share one locally persisted config store).
       config-service-ports: [8080]
       # Apollo Admin Service ports (meta discovery only; edit configs on the index page).
       admin-service-ports: [8090]
@@ -34,7 +37,7 @@ sim:
     eureka:
       enabled: true
       # Eureka Server ports (all share one in-memory registry and delta queue).
-      ports: [8761]
+      ports: [8761, 8762]
       # Fixed lease duration: instances not renewed for this long are evicted.
       lease-expiration-duration-seconds: 90
       # Background eviction sweep interval in milliseconds.
@@ -44,7 +47,7 @@ sim:
     redis-8:
       enabled: true
       # Deployment shape: standalone | sentinel | cluster. Only the selected shape listens.
-      mode: standalone
+      mode: sentinel
       # Standalone port.
       port: 6379
       sentinel:
@@ -75,7 +78,7 @@ sim:
     zookeeper-3:
       enabled: true
       # Client ports; multiple ports form an ensemble address facade sharing one in-memory state.
-      ports: [2181]
+      ports: [2181, 2182, 2183]
       # Negotiated session timeout is clamped to this range (client-requested value is honored inside).
       min-session-timeout-ms: 1000
       max-session-timeout-ms: 60000
