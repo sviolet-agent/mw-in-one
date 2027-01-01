@@ -4,7 +4,7 @@ dependencies {
     implementation "org.luaj:luaj-jse:$version_luaj"
 
     // Official Redis clients: test-only, never packaged
-    testImplementation 'redis.clients:jedis'
-    testImplementation 'io.lettuce:lettuce-core'
+    testImplementation "redis.clients:jedis:$version_jedis"
+    testImplementation "io.lettuce:lettuce-core:$version_lettuce"
     testImplementation "org.redisson:redisson:$version_redisson"
 }

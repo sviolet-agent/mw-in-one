@@ -43,3 +43,17 @@ sim:
       delta-retention-ms: 180000
     redis-8:
       enabled: true
+      # Deployment shape: standalone | sentinel | cluster. Only the selected shape listens.
+      mode: standalone
+      # Standalone port.
+      port: 6379
+      sentinel:
+        # Sentinel shape: master + replica (shared state, both writable) + sentinel ports.
+        master-port: 6379
+        replica-port: 6380
+        sentinel-ports: [26379, 26380, 26381]
+        master-name: mymaster
+        quorum: 2
+      cluster:
+        # Cluster shape: fixed even slot split across these ports (1..16384 nodes).
+        ports: [7000, 7001, 7002]

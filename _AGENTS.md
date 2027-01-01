@@ -69,3 +69,8 @@ ROADMAP.md                   路线图与当前状态
 - 重要：`@SpringBootConfiguration` 的自动配置类里若把 `@RestController` 写成嵌套成员类，会被配置类解析器自动注册，再写 `@Bean` 会重复映射。控制器放顶层类或顶层 `@Bean` 返回。
 - Gradle 9 必须显式声明 `junit-platform-launcher`；本工程已在公共脚本里配置。
 - 官方客户端测试要使用模块内的测试应用（`@SpringBootTest` 自启核心自动配置 + 被测插件自动配置），不要连接真实中间件。
+- RESP3 细节（Redis）：double 应答为 `,<value>\r\n`（无长度前缀），set/map/push 前缀分别为 `~`/`%`/`>`；`HGETALL`/`CONFIG GET`/`CLUSTER SHARDS`/哨兵映射在 RESP3 是 map，`SMEMBERS` 等是 set，`Z* WITHSCORES` 与带 count 的 `ZPOPMIN/MAX` 在 RESP3 是嵌套 `[member, score]` 数组（RESP2 为扁平数组，分数为 bulk 字符串）。
+- 异步应答命令（Pub/Sub 订阅确认、阻塞命令）在命令分发器里必须用专用“无应答”哨兵值，不能用 `null` 表示“已处理但不回复”；`null` 在命令组约定里表示“本组不处理该命令”，否则会继续落到 unknown command。
+- `@DynamicPropertySource` 注册 List 配置必须用逗号分隔字符串（如 `"7000,7001,7002"`），不要写 YAML 的 `[...]` 形式，否则 Spring 会当成单个元素绑定失败。
+- Redis/Redisson 协议要点：Redisson 哨兵模式写入后会发送 `WAIT 1 1000`；JedisSentinelPool 会订阅哨兵 `__sentinel__:hello`；Redisson Cluster 解析 `CLUSTER NODES` 文本（8 个固定字段后接 slot 区间）；Redisson 脚本依赖 `redis.call/pcall`、`struct.pack/unpack('dLc0', ...)`（`c0` 语义）、全局 `unpack` 与 `table.getn`、`cjson`；LuaJ 沙箱必须移除 `os/io/package/luajava/dofile/loadfile/require`。[docs/modules/redis-8.md](docs/modules/redis-8.md) 有完整清单。
+- Redis 模块测试需强制重跑用 `./gradlew --no-daemon :redis-8:cleanTest :redis-8:test`（否则 Gradle 可能判定 UP-TO-DATE）；Windows Bash 下 `MSYS_NO_PATHCONV=1 ./gradlew ... > file` 可能把 wrapper 路径改写成 `C;...`，改用管道或去掉环境变量后重定向。

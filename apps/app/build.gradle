@@ -25,7 +25,11 @@ tasks.register('dist', Sync) {
     from(layout.buildDirectory.dir('libs')) {
         include 'mw-in-one.jar'
     }
-    from(rootProject.file('bin')) { into 'bin' }
+    from(rootProject.file('bin/mw-in-one.sh')) {
+        into 'bin'
+        filePermissions { unix('rwxr-xr-x') }
+    }
+    from(rootProject.file('bin/mw-in-one.bat')) { into 'bin' }
     from(rootProject.file('config')) { into 'config' }
     from(rootProject.file('README.md'))
     from(rootProject.file('LICENSE'))
@@ -39,5 +43,11 @@ tasks.register('distZip', Zip) {
     dependsOn tasks.named('dist')
     archiveFileName = "mw-in-one-${project.version}.zip"
     destinationDirectory = layout.buildDirectory.dir('dist')
-    from layout.buildDirectory.dir("dist/mw-in-one-${project.version}")
+    from(layout.buildDirectory.dir("dist/mw-in-one-${project.version}")) {
+        exclude 'bin/mw-in-one.sh'
+    }
+    from(layout.buildDirectory.file("dist/mw-in-one-${project.version}/bin/mw-in-one.sh")) {
+        into 'bin'
+        filePermissions { unix('rwxr-xr-x') }
+    }
 }
