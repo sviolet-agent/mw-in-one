@@ -2,6 +2,8 @@ package io.mwone.plugins.apollo;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class ApolloConfigController {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ApolloConfigController.class);
     private static final MediaType JSON_UTF8 = MediaType.parseMediaType("application/json;charset=UTF-8");
 
     private final ApolloConfigStore store;
@@ -44,6 +47,10 @@ public class ApolloConfigController {
             return ResponseEntity.badRequest().contentType(JSON_UTF8).body(Map.of("error", e.getMessage()));
         }
         if (stored == null) {
+            LOG.warn("Apollo 配置未找到: appId={}, cluster={}, namespace={}; 当前已发布={}. "
+                            + "请确认客户端 apollo.meta 指向本模拟器，且 app.id/cluster/namespace 与已发布配置一致",
+                    appId, clusterName, namespace,
+                    store.list().stream().map(c -> c.appId() + "/" + c.cluster() + "/" + c.namespace()).toList());
             Map<String, Object> error = new LinkedHashMap<>();
             error.put("error", "namespace 尚未发布");
             error.put("appId", appId);

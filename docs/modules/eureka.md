@@ -102,3 +102,10 @@ eureka:
     service-url:
       defaultZone: http://localhost:8761/eureka/
 ```
+
+### 跨主机与客户端排障
+
+- 客户端不在模拟器所在机器时，`defaultZone` 填模拟器机器 IP（如 `http://192.168.1.20:8761/eureka/` 或 `8762`；两个端口共享同一注册表），并放行入站连接。`eureka.instance.hostname` 决定本实例注册到注册表的地址；若其他机器的客户端要调用本实例，需填本机对外 IP，而不是 `127.0.0.1`。模拟器租约时长由 `sim.plugins.eureka.lease-expiration-duration-seconds` 决定，客户端侧的 `lease-expiration-duration-in-seconds` 不改变模拟器的剔除时间。
+- 若客户端启动报 `No qualifying bean of type 'com.netflix.discovery.shared.transport.jersey.TransportClientFactories<?>'`，这是 Spring Cloud Netflix Eureka 5.1.1 的客户端传输条件冲突，不是模拟器拒绝注册：只要 classpath 上存在 Jersey 客户端（典型来源是同时引入的 `spring-cloud-starter-netflix-eureka-server` 带进来的 `eureka-client-jersey3` / Jersey 4），RestClient 传输会自动退让；只有 `@EnableEurekaServer` 生效（`EurekaServerMarkerConfiguration.Marker` 存在）时，Eureka Server 的自动配置才会补上 Jersey3 的 `TransportClientFactories`。当示例工程禁用/移除了内嵌 Eureka Server 但依赖仍在时就会缺这个 Bean。
+  - 使用外部 Eureka 模拟器时，推荐移除 `spring-cloud-starter-netflix-eureka-server` 依赖以及对应的 `@EnableEurekaServer` 配置（只保留 `spring-cloud-starter-netflix-eureka-client`）。此时 Eureka 客户端默认走 RestClient，已验证可正常注册到模拟器。
+  - 若暂不调整依赖，可设置 `eureka.client.jersey.enabled: false`（或 `-Deureka.client.jersey.enabled=false`），强制客户端切回 RestClient；保持与内嵌 Eureka Server 同时启用时还需自行确认 Server 端对 Jersey 客户端的依赖。

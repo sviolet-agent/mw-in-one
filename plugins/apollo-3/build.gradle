@@ -5,3 +5,10 @@ dependencies {
     testImplementation "com.ctrip.framework.apollo:apollo-client:$version_apollo_client"
     testImplementation platform("org.springframework.boot:spring-boot-dependencies:$version_spring_boot")
 }
+
+// The Apollo client keeps a JVM-global ConfigService singleton and reads app.id/apollo.meta from
+// system properties. Run each test class in its own JVM so E2E classes can use different meta
+// addresses and app ids without leaking static state into each other.
+tasks.named('test') {
+    forkEvery = 1
+}

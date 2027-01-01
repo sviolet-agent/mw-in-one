@@ -57,6 +57,9 @@ public class ApolloConfigStore {
         this.dataDir = dataDir;
         this.storageFile = dataDir == null ? null : dataDir.resolve("configs.json");
         loadFromDisk();
+        if (storageFile != null) {
+            LOG.info("Apollo 配置持久化文件: {} (已加载 {} 条配置)", storageFile.toAbsolutePath(), configs.size());
+        }
     }
 
     /**

@@ -72,6 +72,7 @@
 ## 已验证
 
 - 官方客户端回归：`ApolloClientE2ETest`（apollo-client 2.6.0：meta 发现 → properties 读取 → 长轮询推送刷新 → YAML `ConfigFile` 内容及更新）。
+- Spring Boot 启动链路回归：`ApolloSpringBootstrapE2ETest`（Spring Boot 4.2.1 + `apollo-client` 2.6.0：`app.id`、`apollo.meta`、`apollo.bootstrap.enabled/eagerLoad/namespaces` 写在 Spring 配置中，启动 Bean 内调用 `ConfigService.getConfig("application")` 能拿到远程配置且 `ConfigSourceType != NONE`）。
 - 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源）。
 - 持久化回归：`ApolloConfigStorePersistenceTest`（发布后重启加载、releaseKey/releaseId/updatedAt 保持、YAML 命名空间、重启后序号递增、空 `data-dir` 纯内存）。
 
@@ -96,3 +97,9 @@ apollo.meta=http://localhost:8080
 ```
 
 或在 JVM 上指定：`-Dapp.id=my-app -Dapollo.meta=http://localhost:8080`。
+
+### 跨主机访问与排障
+
+- 客户端和模拟器不在同一台机器时，`apollo.meta` 必须填**客户端能访问到的模拟器地址**，例如 `http://192.168.1.20:8080`（不要用 `localhost`）；同时放行对应端口的入站连接。Config Service（默认 8080）、Admin Service（默认 8090）和索引端口（默认 1234）都能响应 `/services/config`，客户端发现到的 Config Service 地址主机取自请求的 `Host` 头；若经过端口转发/NAT 让 Host 不等于客户端可达地址，用 `sim.advertised-host` 强制指定对外主机名/IP。
+- 可用 `curl http://<模拟器IP>:8080/services/config` 确认返回的 `homepageUrl` 是客户端可达地址，再 `curl http://<模拟器IP>:8080/configs/<appId>/<cluster>/<namespace>` 确认返回 200 及 `configurations`。请求未到达模拟器时模拟器不会打印任何 Apollo 日志；请求到达但未命中配置时模拟器会打印 `Apollo 配置未找到: appId=..., cluster=..., namespace=...` 及当前已发布的配置列表；启动时还会打印已加载的持久化文件路径与条数（默认 `<工作目录>/data/apollo/configs.json`）。
+- `ConfigSourceType.NONE` 的含义是客户端首次远程拉取失败且没有本地缓存（例如地址不可达、404、`apollo.meta` 未生效）。可在客户端启动日志中查找 `Located meta services from apollo.meta configuration: ...`（确认实际 meta 地址）和 `Load Apollo Config failed - appId: ..., cluster: ..., namespace: ..., url: ...`（确认实际请求 URL）。使用其他项目脚手架时注意检查其 `apollo-env.properties` 的 `dev.meta/fat.meta/...` 是否仍指向外部演示服务；修改资源文件后需要重新构建，避免运行旧的 `build/resources` 或旧 jar。
