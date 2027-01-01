@@ -85,6 +85,7 @@ tasks.register('verifyRuntimeDependencies') {
             'org.apache.zookeeper',
             'org.apache.kafka',
             'org.apache.rocketmq',
+            'com.xuxueli',
             'com.alibaba.nacos',
             'io.grpc'
         ] as Set

@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XXL-JOB 调度中心 · mw-in-one</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <style>
+    .status.running, .status.timeout { color: #b54708; }
+    .records-wrap { overflow-x: auto; }
+    .records-wrap .nodes-table td { vertical-align: top; }
+    .record-json {
+      display: none;
+      margin: 12px 0 0;
+      padding: 10px 12px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      border-radius: 10px;
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 280px;
+      overflow: auto;
+    }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">xj</div>
+    <div class="brand-text">
+      <h1>XXL-JOB 调度中心 <span class="pill">xxl-job-3</span></h1>
+      <p>手动触发型 Admin 模拟：执行器注册/心跳、TriggerRequest 下发、回调记录（内存态，重启即丢失）</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn ghost" id="refresh-executors-btn" type="button">刷新执行器</button>
+    <button class="btn ghost" id="refresh-records-btn" type="button">刷新记录</button>
+    <a class="btn" href="/">← 返回首页</a>
+  </div>
+</header>
+
+<main class="container">
+  <div class="notice">
+    模拟器只扮演 XXL-JOB 3.4.2 调度中心（手动触发），不做 cron、不连数据库、不支持 GLUE/路由策略。
+    执行器通过 Admin 数据端口注册心跳；此页在索引端口调用管理 API 触发并轮询记录。管理 API 只能在索引端口访问，
+    执行器协议接口（<code>/api/registry</code>、<code>/api/registryRemove</code>、<code>/api/callback</code>）只能在 Admin 数据端口访问。
+  </div>
+
+  <section class="panel" style="margin-bottom:18px">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">已注册执行器</h2>
+      <span class="spacer"></span>
+      <strong id="exec-count">加载中…</strong>
+      <span class="muted" id="exec-updated"></span>
+    </div>
+    <div class="records-wrap" id="executors"><div class="muted">加载中…</div></div>
+  </section>
+
+  <section class="panel" style="margin-bottom:18px">
+    <h2>手动触发</h2>
+    <div class="form-grid">
+      <label class="field">执行器 appName
+        <input id="appName" type="text" list="app-list" autocomplete="off" spellcheck="false"
+               placeholder="my-executor">
+      </label>
+      <label class="field">JobHandler
+        <input id="jobHandler" type="text" value="demoJobHandler" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">执行器参数 executorParams
+        <input id="executorParams" type="text" autocomplete="off" spellcheck="false"
+               placeholder="传入 XxlJobHelper.getJobParam()，可留空">
+      </label>
+      <label class="field">等待回调 waitMs（0-10000）
+        <input id="waitMs" type="number" min="0" max="10000" step="100" value="3000">
+      </label>
+    </div>
+    <datalist id="app-list"></datalist>
+    <div class="row" style="margin-top:12px">
+      <button class="btn primary" id="trigger-btn" type="button">触发一次</button>
+      <span class="spacer"></span>
+      <span id="trigger-status" class="status"></span>
+    </div>
+    <pre id="trigger-result" class="record-json"></pre>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">触发记录</h2>
+      <span class="spacer"></span>
+      <span class="muted" id="records-updated"></span>
+    </div>
+    <div class="records-wrap" id="records"><div class="muted">加载中…</div></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var API = '/api/xxl-job';
+  var executors = [];
+  var records = [];
+  var refreshingExecutors = false;
+  var refreshingRecords = false;
+
+  var appInput = document.getElementById('appName');
+  var handlerInput = document.getElementById('jobHandler');
+  var paramsInput = document.getElementById('executorParams');
+  var waitInput = document.getElementById('waitMs');
+  var triggerBtn = document.getElementById('trigger-btn');
+  var triggerStatus = document.getElementById('trigger-status');
+  var triggerResult = document.getElementById('trigger-result');
+  var executorsEl = document.getElementById('executors');
+  var recordsEl = document.getElementById('records');
+  var appListEl = document.getElementById('app-list');
+  var execCountEl = document.getElementById('exec-count');
+  var execUpdatedEl = document.getElementById('exec-updated');
+  var recordsUpdatedEl = document.getElementById('records-updated');
+
+  function esc(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function formatTime(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function formatAge(ms) {
+    if (ms === null || ms === undefined) return '';
+    var s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return s + ' 秒前';
+    return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒前';
+  }
+
+  function statusInfo(status) {
+    switch (status) {
+      case 'SUCCESS': return { text: 'SUCCESS（成功）', cls: 'ok' };
+      case 'FAILED': return { text: 'FAILED（失败）', cls: 'err' };
+      case 'NO_EXECUTOR': return { text: 'NO_EXECUTOR（无可用执行器）', cls: 'err' };
+      case 'REJECTED': return { text: 'REJECTED（执行器拒绝）', cls: 'err' };
+      case 'TIMEOUT': return { text: 'TIMEOUT（等待回调超时）', cls: 'timeout' };
+      case 'RUNNING': return { text: 'RUNNING（等待回调）', cls: 'running' };
+      default: return { text: status || '', cls: '' };
+    }
+  }
+
+  function setTriggerStatus(message, cls) {
+    triggerStatus.textContent = message || '';
+    triggerStatus.className = 'status' + (cls ? ' ' + cls : '');
+  }
+
+  function showResult(record) {
+    triggerResult.style.display = 'block';
+    triggerResult.textContent = JSON.stringify(record, null, 2);
+  }
+
+  function renderExecutors() {
+    execCountEl.textContent = '共 ' + executors.length + ' 个存活执行器';
+    execUpdatedEl.textContent = '刷新时间 ' + formatTime(Date.now());
+    appListEl.innerHTML = executors.map(function (e) {
+      return '<option value="' + esc(e.appName) + '"></option>';
+    }).join('');
+    if (!executors.length) {
+      executorsEl.innerHTML = '<div class="empty">当前没有已注册的存活执行器。启动一个配置了 '
+        + '<code>xxl.job.admin.addresses=http://localhost:8081</code> 的 XXL-JOB 执行器即可在这里看到它。</div>';
+      return;
+    }
+    executorsEl.innerHTML = '<table class="nodes-table"><thead><tr>'
+      + '<th>appName</th><th>address</th><th>存活</th><th>最近心跳</th><th>注册时间</th><th></th>'
+      + '</tr></thead><tbody>'
+      + executors.map(function (e) {
+          return '<tr>'
+            + '<td><strong>' + esc(e.appName) + '</strong></td>'
+            + '<td class="mono">' + esc(e.address) + '</td>'
+            + '<td><span class="status ' + (e.alive ? 'ok' : 'err') + '">'
+            + (e.alive ? '存活' : '已过期') + '</span></td>'
+            + '<td>' + esc(formatTime(e.lastRegistryTime)) + '<br><span class="muted">'
+            + esc(formatAge(e.ageMs)) + '</span></td>'
+            + '<td>' + esc(formatTime(e.registeredAt)) + '</td>'
+            + '<td><button class="btn small" type="button" data-use-app="' + esc(e.appName)
+            + '">填入</button></td>'
+            + '</tr>';
+        }).join('')
+      + '</tbody></table>';
+  }
+
+  function loadExecutors() {
+    if (refreshingExecutors) return;
+    refreshingExecutors = true;
+    fetch(API + '/executors', { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        executors = Array.isArray(data) ? data : [];
+        if (!appInput.value && executors.length) {
+          appInput.value = executors[0].appName;
+        }
+        renderExecutors();
+      })
+      .catch(function (err) {
+        executorsEl.innerHTML = '<div class="status err">加载执行器失败：' + esc(err.message) + '</div>';
+      })
+      .then(function () {
+        refreshingExecutors = false;
+      });
+  }
+
+  function renderRecords() {
+    recordsUpdatedEl.textContent = '最近刷新 ' + formatTime(Date.now());
+    if (!records.length) {
+      recordsEl.innerHTML = '<div class="empty">还没有触发记录。填写上方表单后点击“触发一次”。</div>';
+      return;
+    }
+    recordsEl.innerHTML = '<table class="nodes-table"><thead><tr>'
+      + '<th>ID / logId</th><th>执行器</th><th>JobHandler</th><th>参数</th><th>状态</th>'
+      + '<th>结果 / 消息</th><th>创建 / 更新</th><th></th>'
+      + '</tr></thead><tbody>'
+      + records.map(function (r) {
+          var info = statusInfo(r.status);
+          var resultPart = r.result !== null && r.result !== undefined
+            ? '<div class="mono muted" style="word-break:break-all">result: ' + esc(r.result) + '</div>'
+            : '';
+          var handlePart = r.handleCode !== null && r.handleCode !== undefined
+            ? '<div class="muted">handleCode: ' + esc(r.handleCode) + '</div>'
+            : '';
+          return '<tr>'
+            + '<td class="mono">' + esc(r.id) + '<br><span class="muted">logId ' + esc(r.logId) + '</span></td>'
+            + '<td><strong>' + esc(r.appName) + '</strong><br>'
+            + '<span class="muted mono" style="word-break:break-all">' + esc(r.executorAddress || '—') + '</span></td>'
+            + '<td class="mono">' + esc(r.jobHandler) + '</td>'
+            + '<td class="mono" style="max-width:200px;word-break:break-all">' + esc(r.executorParams || '') + '</td>'
+            + '<td><span class="status ' + info.cls + '">' + esc(info.text) + '</span></td>'
+            + '<td style="max-width:320px;word-break:break-all"><div>' + esc(r.message) + '</div>'
+            + resultPart + handlePart + '</td>'
+            + '<td>' + esc(formatTime(r.createdAt)) + '<br><span class="muted">'
+            + esc(formatTime(r.updatedAt)) + '</span></td>'
+            + '<td><button class="btn small" type="button" data-record-id="' + esc(r.id)
+            + '">详情</button></td>'
+            + '</tr>';
+        }).join('')
+      + '</tbody></table>';
+  }
+
+  function loadRecords() {
+    if (refreshingRecords) return;
+    refreshingRecords = true;
+    fetch(API + '/records?limit=50', { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        records = Array.isArray(data) ? data : [];
+        renderRecords();
+      })
+      .catch(function (err) {
+        recordsEl.innerHTML = '<div class="status err">加载记录失败：' + esc(err.message) + '</div>';
+      })
+      .then(function () {
+        refreshingRecords = false;
+      });
+  }
+
+  function loadRecordDetail(id) {
+    fetch(API + '/records/' + encodeURIComponent(id), { headers: { 'Accept': 'application/json' } })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(showResult)
+      .catch(function (err) {
+        setTriggerStatus('读取记录失败：' + err.message, 'err');
+      });
+  }
+
+  function trigger() {
+    var appName = appInput.value.trim();
+    var jobHandler = handlerInput.value.trim();
+    if (!appName) {
+      setTriggerStatus('请填写执行器 appName', 'err');
+      appInput.focus();
+      return;
+    }
+    if (!jobHandler) {
+      setTriggerStatus('请填写 JobHandler', 'err');
+      handlerInput.focus();
+      return;
+    }
+    var waitMs = parseInt(waitInput.value, 10);
+    if (isNaN(waitMs)) waitMs = 3000;
+    var payload = {
+      appName: appName,
+      jobHandler: jobHandler,
+      executorParams: paramsInput.value,
+      waitMs: waitMs
+    };
+    triggerBtn.disabled = true;
+    setTriggerStatus('触发中，最多等待 ' + Math.max(0, Math.min(10000, waitMs)) + ' ms 回调…', '');
+    fetch(API + '/trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (res) {
+        return res.text().then(function (text) {
+          var data = null;
+          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+          if (!res.ok) {
+            var msg = data && data.message ? data.message : ('HTTP ' + res.status);
+            throw new Error(msg);
+          }
+          return data;
+        });
+      })
+      .then(function (record) {
+        var info = statusInfo(record.status);
+        setTriggerStatus('记录 #' + record.id + '：' + info.text, info.cls === 'ok' ? 'ok' : 'err');
+        showResult(record);
+        loadRecords();
+      })
+      .catch(function (err) {
+        setTriggerStatus('触发失败：' + err.message, 'err');
+      })
+      .then(function () {
+        triggerBtn.disabled = false;
+      });
+  }
+
+  document.getElementById('refresh-executors-btn').addEventListener('click', loadExecutors);
+  document.getElementById('refresh-records-btn').addEventListener('click', loadRecords);
+  triggerBtn.addEventListener('click', trigger);
+  handlerInput.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') trigger();
+  });
+  paramsInput.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') trigger();
+  });
+  executorsEl.addEventListener('click', function (event) {
+    var button = event.target.closest('button[data-use-app]');
+    if (!button) return;
+    appInput.value = button.getAttribute('data-use-app');
+    appInput.focus();
+  });
+  recordsEl.addEventListener('click', function (event) {
+    var button = event.target.closest('button[data-record-id]');
+    if (!button) return;
+    loadRecordDetail(button.getAttribute('data-record-id'));
+  });
+
+  loadExecutors();
+  loadRecords();
+  setInterval(loadExecutors, 5000);
+  setInterval(loadRecords, 2000);
+})();
+</script>
+</body>
+</html>

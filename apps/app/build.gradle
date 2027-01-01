@@ -5,7 +5,7 @@ dependencies {
     // never compiles against a plugin implementation. Choose which ones are packaged with
     //   ./gradlew :app:bootJar -PmwPlugins=apollo-3,eureka
     // (default: every plugin project present in settings.json).
-    def availablePlugins = ['apollo-3', 'eureka', 'redis-8'].findAll { rootProject.findProject(":$it") != null }
+    def availablePlugins = ['apollo-3', 'eureka', 'redis-8', 'xxl-job-3', 'zookeeper-3', 'rocketmq-remoting'].findAll { rootProject.findProject(":$it") != null }
     def requested = findProperty('mwPlugins') == null
             ? availablePlugins
             : findProperty('mwPlugins').toString().split(',').collect { it.trim() }.findAll { it }

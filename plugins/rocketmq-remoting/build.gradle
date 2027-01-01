@@ -1,0 +1,9 @@
+dependencies {
+    implementation project(':core')
+
+    // Official RocketMQ classic Remoting client: test-only, never packaged
+    testImplementation("org.apache.rocketmq:rocketmq-client:$version_rocketmq") {
+        // The shared core already provides the Boot-managed Netty baseline.
+        exclude group: 'io.netty'
+    }
+}

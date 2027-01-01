@@ -1,0 +1,157 @@
+package io.mwone.plugins.xxljob;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Management API for the XXL-JOB page and automation scripts. Only reachable on the index
+ * port: the core {@link io.mwone.core.web.PortAccessFilter} rejects these paths on the
+ * admin data port.
+ */
+@RestController
+@RequestMapping("/api/xxl-job")
+public class XxlJobAdminController {
+
+    private final XxlJobRegistry registry;
+    private final XxlJobRecordStore store;
+    private final XxlJobTriggerService triggerService;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public XxlJobAdminController(XxlJobRegistry registry, XxlJobRecordStore store,
+            XxlJobTriggerService triggerService) {
+        this.registry = registry;
+        this.store = store;
+        this.triggerService = triggerService;
+    }
+
+    @PostMapping("/trigger")
+    public ResponseEntity<?> trigger(@RequestBody(required = false) String body) {
+        if (body == null || body.isBlank()) {
+            return badRequest("request body must be a JSON object");
+        }
+        JsonNode root;
+        try {
+            root = mapper.readTree(body);
+        } catch (Exception e) {
+            return badRequest("invalid JSON body: " + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            return badRequest("request body must be a JSON object");
+        }
+        String appName = textField(root, "appName");
+        String jobHandler = textField(root, "jobHandler");
+        if (jobHandler == null || jobHandler.isBlank()) {
+            jobHandler = textField(root, "executorHandler");
+        }
+        String executorParams = textField(root, "executorParams");
+        if (executorParams == null) {
+            executorParams = "";
+        }
+        Long waitMs = longField(root, "waitMs");
+        Integer jobId = intField(root, "jobId");
+        try {
+            Map<String, Object> record = triggerService.trigger(appName, jobHandler, executorParams, waitMs, jobId);
+            return ResponseEntity.ok(record);
+        } catch (IllegalArgumentException e) {
+            return badRequest(e.getMessage());
+        }
+    }
+
+    @GetMapping("/records")
+    public List<Map<String, Object>> records(
+            @RequestParam(value = "limit", defaultValue = "50") int limit) {
+        return store.list(limit);
+    }
+
+    @GetMapping("/records/{id}")
+    public ResponseEntity<?> record(@PathVariable long id) {
+        XxlJobRecord record = store.find(id);
+        if (record == null) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("error", "not_found");
+            error.put("message", "Trigger record not found: " + id);
+            return ResponseEntity.status(404).body(error);
+        }
+        return ResponseEntity.ok(record.snapshot());
+    }
+
+    @GetMapping("/executors")
+    public List<Map<String, Object>> executors() {
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (XxlJobRegistry.ExecutorEntry entry : registry.aliveExecutors()) {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("appName", entry.appName());
+            view.put("address", entry.address());
+            view.put("alive", true);
+            view.put("registeredAt", entry.registeredAt());
+            view.put("lastRegistryTime", entry.lastRegistryTime());
+            view.put("ageMs", Math.max(0L, now - entry.lastRegistryTime()));
+            result.add(view);
+        }
+        return result;
+    }
+
+    private static ResponseEntity<Map<String, Object>> badRequest(String message) {
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("error", "bad_request");
+        error.put("message", message);
+        return ResponseEntity.badRequest().body(error);
+    }
+
+    private static String textField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        return node.isTextual() ? node.asString() : node.toString();
+    }
+
+    private static Long longField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isNumber()) {
+            return node.asLong();
+        }
+        if (node.isTextual()) {
+            try {
+                return Long.parseLong(node.asString().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Integer intField(JsonNode root, String field) {
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isNumber()) {
+            return node.asInt();
+        }
+        if (node.isTextual()) {
+            try {
+                return Integer.parseInt(node.asString().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+}

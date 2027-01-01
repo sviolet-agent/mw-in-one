@@ -1,0 +1,6 @@
+dependencies {
+    implementation project(':core')
+
+    // Official XXL-JOB executor: test-only, never packaged (see verifyRuntimeDependencies)
+    testImplementation "com.xuxueli:xxl-job-core:$version_xxl_job"
+}

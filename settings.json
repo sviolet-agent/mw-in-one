@@ -8,6 +8,9 @@
   "plugins": {
     "apollo-3": "plugins/apollo-3",
     "eureka": "plugins/eureka",
-    "redis-8": "plugins/redis-8"
+    "redis-8": "plugins/redis-8",
+    "xxl-job-3": "plugins/xxl-job-3",
+    "zookeeper-3": "plugins/zookeeper-3",
+    "rocketmq-remoting": "plugins/rocketmq-remoting"
   }
 }

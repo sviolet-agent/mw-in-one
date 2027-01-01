@@ -57,3 +57,43 @@ sim:
       cluster:
         # Cluster shape: fixed even slot split across these ports (1..16384 nodes).
         ports: [7000, 7001, 7002]
+    xxl-job-3:
+      enabled: true
+      # Admin data-plane port: executors register/heartbeat on http://host:8081/api/*
+      # (xxl.job.admin.addresses=http://host:8081). Management UI/API stay on the index port.
+      port: 8081
+      # Shared token for XXL-JOB-ACCESS-TOKEN (official default_token); empty disables validation.
+      access-token: default_token
+      # Executor considered dead after this many seconds without registry heartbeat (official 90).
+      executor-timeout-seconds: 90
+      # Timeout in ms for POST /run to an executor.
+      executor-request-timeout-ms: 3000
+      # Default callback wait in ms when a trigger omits waitMs (clamped 0..10000).
+      wait-ms: 3000
+      # In-memory trigger record cap (oldest evicted first).
+      max-records: 200
+    zookeeper-3:
+      enabled: true
+      # Client ports; multiple ports form an ensemble address facade sharing one in-memory state.
+      ports: [2181]
+      # Negotiated session timeout is clamped to this range (client-requested value is honored inside).
+      min-session-timeout-ms: 1000
+      max-session-timeout-ms: 60000
+      # Session expiry sweep interval in milliseconds.
+      session-sweep-interval-ms: 200
+    rocketmq-remoting:
+      enabled: true
+      # NameServer port (client rocketmq.name-server=host:9876).
+      namesrv-port: 9876
+      # Broker port (send, pull, heartbeat, offsets); advertised through NameServer route lookup.
+      broker-port: 10911
+      broker-name: broker-a
+      cluster: DefaultCluster
+      # Read/write queue count per auto-created topic.
+      queue-nums: 4
+      # Hard cap on stored messages per queue to bound memory; sends fail with SYSTEM_BUSY beyond it.
+      max-messages-per-queue: 10000
+      # Maximum long-poll hold for pull requests in milliseconds.
+      max-pull-hold-ms: 30000
+      # Consumers without a heartbeat for this many seconds are removed.
+      consumer-timeout-seconds: 120

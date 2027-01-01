@@ -15,13 +15,16 @@
 | `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
 | `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `redis-8` | Redis 8.6.10 线（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
+| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册、触发页、回调记录、自动化触发 API） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
+| `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、节点、watch、多端口 ensemble 外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
+| `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker、收发/长轮询/位点/心跳） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
 
 平台骨架（core + app + 索引页 + 清单 + 条件打包 + 启动脚本）：已完成。
 
 ## 后续计划（方案待定）
 
-- **近期**：ZooKeeper（仅服务注册发现场景，3.x 服务端线，Curator/客户端回归）。
-- **中期**：XXL-JOB 3.x（手动触发型调度中心）、RocketMQ（Remoting 协议线，NameServer+Broker 角色）。
-- **远期**：Kafka（精简场景）、Nacos 3.x、RocketMQ gRPC。
+- **近期**：ZooKeeper（仅服务注册发现场景，后续小版本/新一代客户端按需扩展）、其他常用中间件评估（方案待定）。
+- **中期**：Kafka（精简场景）、Nacos 3.x。
+- **远期**：RocketMQ gRPC、其他协议代际模块。
 
 新增模块原则上单独开会话：先确认详细规格与锁定客户端版本，再开发、回归、写文档、提交。

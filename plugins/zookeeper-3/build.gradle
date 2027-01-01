@@ -1,0 +1,10 @@
+dependencies {
+    implementation project(':core')
+
+    // Official ZooKeeper client + Curator ServiceDiscovery: test-only, never packaged
+    testImplementation "org.apache.zookeeper:zookeeper:$version_zookeeper"
+    testImplementation("org.apache.curator:curator-x-discovery:$version_curator") {
+        // Pin the verified ZooKeeper client line (3.8.8) instead of Curator's newer transitive one.
+        exclude group: 'org.apache.zookeeper'
+    }
+}
