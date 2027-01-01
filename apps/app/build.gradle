@@ -49,13 +49,11 @@ tasks.register('distZip', Zip) {
     destinationDirectory = layout.buildDirectory.dir('dist')
     from(layout.buildDirectory.dir("dist/mw-in-one-${project.version}")) {
         exclude 'bin/mw-in-one.sh'
+        exclude 'bin/install-service.sh'
     }
     from(layout.buildDirectory.file("dist/mw-in-one-${project.version}/bin/mw-in-one.sh")) {
         into 'bin'
         filePermissions { unix('rwxr-xr-x') }
-    }
-    from(layout.buildDirectory.dir("dist/mw-in-one-${project.version}")) {
-        exclude 'bin/install-service.sh'
     }
     from(layout.buildDirectory.file("dist/mw-in-one-${project.version}/bin/install-service.sh")) {
         into 'bin'
