@@ -27,6 +27,7 @@ final class RemotingCodec {
     static final int RESPONSE_PULL_RETRY_IMMEDIATELY = 20;
     static final int RESPONSE_PULL_OFFSET_MOVED = 21;
     static final int RESPONSE_QUERY_NOT_FOUND = 22;
+    static final int RESPONSE_SUBSCRIPTION_PARSE_FAILED = 23;
     static final int RESPONSE_INVALID_PARAMETER = 29;
 
     private RemotingCodec() {

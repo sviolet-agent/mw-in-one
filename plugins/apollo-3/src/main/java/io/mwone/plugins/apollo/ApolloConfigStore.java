@@ -80,6 +80,15 @@ public class ApolloConfigStore {
      * Publishes (creates or replaces) a config and notifies matching long-poll waiters.
      */
     public StoredConfig publish(String appId, String cluster, String namespace, String content) {
+        return publish(appId, cluster, namespace, content, null);
+    }
+
+    /**
+     * Publishes (creates or replaces) a config, optionally overriding the format derived from
+     * the namespace suffix, and notifies matching long-poll waiters.
+     */
+    public StoredConfig publish(String appId, String cluster, String namespace, String content,
+            ConfigFormat requestedFormat) {
         String a = requireToken(appId, "appId");
         String c = requireToken(cluster, "cluster");
         String n = canonicalNamespace(namespace);
@@ -87,7 +96,7 @@ public class ApolloConfigStore {
         if (text.length() > MAX_CONTENT_LENGTH) {
             throw new IllegalArgumentException("配置内容超过 2MB 上限");
         }
-        ConfigFormat format = ConfigFormat.fromNamespace(n);
+        ConfigFormat format = requestedFormat == null ? ConfigFormat.fromNamespace(n) : requestedFormat;
         List<LongPollWaiter> completedWaiters = new ArrayList<>();
         List<List<ApolloNotification>> completedNotifications = new ArrayList<>();
         StoredConfig stored;
@@ -153,6 +162,14 @@ public class ApolloConfigStore {
                         throw new IllegalArgumentException("配置内容超过 2MB 上限");
                     }
                     ConfigFormat format = ConfigFormat.fromNamespace(namespace);
+                    String storedFormat = textOrNull(node, "format");
+                    if (storedFormat != null && !storedFormat.isBlank()) {
+                        try {
+                            format = ConfigFormat.parse(storedFormat);
+                        } catch (IllegalArgumentException ignored) {
+                            // Older persistence files only have namespace-derived formats.
+                        }
+                    }
                     long releaseId = longValue(node, "releaseId");
                     long updatedAt = longValue(node, "updatedAt");
                     long fallbackNow = System.currentTimeMillis();
@@ -193,6 +210,7 @@ public class ApolloConfigStore {
             entry.put("appId", config.appId());
             entry.put("cluster", config.cluster());
             entry.put("namespace", config.namespace());
+            entry.put("format", config.format().name().toLowerCase(Locale.ROOT));
             entry.put("content", config.content());
             entry.put("releaseKey", config.releaseKey());
             entry.put("releaseId", config.releaseId());
@@ -253,6 +271,11 @@ public class ApolloConfigStore {
         }
     }
 
+    private static String textOrNull(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        return value == null || value.isNull() ? null : value.asString();
+    }
+
     /**
      * Exact lookup used by the management API (no cluster fallback).
      */
@@ -262,6 +285,32 @@ public class ApolloConfigStore {
         String n = canonicalNamespace(namespace);
         synchronized (monitor) {
             return configs.get(key(a, c, n));
+        }
+    }
+
+    /**
+     * Deletes an exact config (no cluster fallback) from memory and the persistence file.
+     * Deletion is idempotent and does not notify long-poll waiters.
+     *
+     * @return the removed config, or {@code null} when it did not exist
+     */
+    public StoredConfig deleteExact(String appId, String cluster, String namespace) {
+        String a = requireToken(appId, "appId");
+        String c = requireToken(cluster, "cluster");
+        String n = canonicalNamespace(namespace);
+        String configKey = key(a, c, n);
+        synchronized (monitor) {
+            StoredConfig previous = configs.remove(configKey);
+            if (previous == null) {
+                return null;
+            }
+            try {
+                persistLocked();
+            } catch (RuntimeException e) {
+                configs.put(configKey, previous);
+                throw e;
+            }
+            return previous;
         }
     }
 

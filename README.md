@@ -8,12 +8,12 @@
 
 | 模块 | 说明 | 状态 | 文档 |
 | --- | --- | --- | --- |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、本地 `data/apollo` 持久化、多 Config Service 端口、简易管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、本地 `data/apollo` 持久化、多 Config Service 端口、AI/CLI 管理 API 与管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `eureka` | Eureka 注册中心（REST JSON+XML、注册/续约/查询/增量/下线、默认 2 端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
 | `redis-8` | Redis 8.6.10 线（默认哨兵 / 单机 / Cluster；RESP2+RESP3；常用数据结构、TTL、Pub/Sub、事务、Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
-| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/xxl-job/**` 自动化触发接口） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
+| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/xxl-job/**` 管理/触发/记录清理接口） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
 | `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、持久/临时/顺序节点、一次性与持久/递归 watch、多端口 ensemble 地址外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
-| `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker；发送、长轮询消费、Tag 客户端过滤、位点、心跳/消费者组） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
+| `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker；发送、长轮询消费、有序消费锁、SQL92 子集过滤、延迟级别、位点、心跳/消费者组） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
 
 完整路线图见 [ROADMAP.md](ROADMAP.md)。
 
@@ -58,7 +58,7 @@ sudo sh ./bin/mw-in-one.sh
 ```
 
 - 索引页：<http://localhost:1234/>
-- 给 AI 的清单：<http://localhost:1234/llms.txt>（JSON 版：`/api/manifest`）
+- 给 AI 的清单：<http://localhost:1234/llms.txt>（JSON 版：`/api/manifest`；管理接口 OpenAPI：`/api/openapi.json`）
 - 外置配置：应用根目录的 `config/application.yml`（或 `config/application.properties`），启动脚本自动切到应用根目录后再启动；默认值见该文件与各模块文档
 - 默认端口形态：Redis 默认哨兵（6379/6380 + 26379-26381）、Eureka 默认 2 端口（8761/8762）、ZooKeeper 默认 3 端口（2181/2182/2183）；Apollo 配置持久化在 `data/apollo/configs.json`
 - JVM 参数：通过环境变量 `JAVA_OPTS` 覆盖（默认 `-Xms64m -Xmx384m`）；也可用 `MW_JAR` 指定 jar 路径
@@ -70,7 +70,7 @@ sudo sh ./bin/mw-in-one.sh
 - 每个中间件是一个独立 Gradle 子模块（`plugins/<id>`），作为 `java-library` 提供 `@AutoConfiguration`（注册到 `META-INF/spring/...AutoConfiguration.imports`）与 `SimPlugin` Bean。
 - 未打进 fat jar 的插件自然不存在；打进的插件默认启用，可用 `sim.plugins.<id>.enabled: false` 关闭（关闭后不监听端口、不出现在页面与清单中）。
 - 所有 HTTP 插件的端口由同一个嵌入式 Tomcat 通过额外 Connector 提供；二进制协议插件使用 Netty 在核心分配的端口上监听。
-- 管理 API 只在索引端口暴露；数据面端口只响应各自协议路由，其他路径返回 404。
+- 管理 API 只在索引端口暴露；数据面端口只响应各自协议路由，其他路径返回 404。每个管理接口同时在 `llms.txt`、`/api/manifest` 的 `managementApis` 与 `/api/openapi.json` 中声明方法、路径、请求/响应示例和错误格式；HTML 页面仅面向人类使用。
 - 官方客户端库只作为测试依赖，构建期由 `verifyRuntimeDependencies` 校验。
 
 ## 目录结构

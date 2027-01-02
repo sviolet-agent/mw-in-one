@@ -404,6 +404,94 @@ class XxlJobSimulatorTest {
         assertTrue(llms.body().contains("xxl-job-3"));
     }
 
+    @Test
+    void recordsSupportStatusFilterCleanupAndAiDocs() throws Exception {
+        HttpResponse<String> clearAll = delete(indexPort, "/api/xxl-job/records");
+        assertEquals(200, clearAll.statusCode(), clearAll.body());
+        assertTrue(mapper.readTree(clearAll.body()).has("deleted"));
+
+        String firstApp = uniqueApp("status-a");
+        HttpResponse<String> first = trigger(firstApp, "demoJobHandler", "p1", 0);
+        assertEquals(200, first.statusCode());
+        assertEquals("NO_EXECUTOR", mapper.readTree(first.body()).get("status").asString());
+        String secondApp = uniqueApp("status-b");
+        HttpResponse<String> second = trigger(secondApp, "demoJobHandler", "p2", 0);
+        assertEquals(200, second.statusCode());
+        assertEquals("NO_EXECUTOR", mapper.readTree(second.body()).get("status").asString());
+
+        JsonNode filtered = mapper.readTree(
+                get(indexPort, "/api/xxl-job/records?limit=50&status=NO_EXECUTOR").body());
+        assertEquals(2, filtered.size(), filtered.toString());
+        assertEquals(secondApp, filtered.get(0).get("appName").asString());
+        assertEquals(firstApp, filtered.get(1).get("appName").asString());
+        assertEquals(1, mapper.readTree(
+                get(indexPort, "/api/xxl-job/records?limit=1&status=no_executor").body()).size());
+        assertEquals(0, mapper.readTree(
+                get(indexPort, "/api/xxl-job/records?status=SUCCESS").body()).size());
+        HttpResponse<String> unknown = get(indexPort, "/api/xxl-job/records?status=DONE");
+        assertEquals(400, unknown.statusCode());
+        assertEquals("bad_request", mapper.readTree(unknown.body()).get("error").asString());
+
+        HttpResponse<String> clearFiltered = delete(indexPort, "/api/xxl-job/records?status=NO_EXECUTOR");
+        assertEquals(200, clearFiltered.statusCode(), clearFiltered.body());
+        assertEquals(2, mapper.readTree(clearFiltered.body()).get("deleted").asInt());
+        assertEquals(0, mapper.readTree(get(indexPort, "/api/xxl-job/records").body()).size());
+        assertEquals(400, delete(indexPort, "/api/xxl-job/records?status=DONE").statusCode());
+
+        trigger(uniqueApp("status-c"), "demoJobHandler", "p3", 0);
+        HttpResponse<String> clearOne = delete(indexPort, "/api/xxl-job/records");
+        assertEquals(1, mapper.readTree(clearOne.body()).get("deleted").asInt());
+        assertEquals(0, mapper.readTree(get(indexPort, "/api/xxl-job/records").body()).size());
+
+        JsonNode manifest = mapper.readTree(get(indexPort, "/api/manifest").body());
+        boolean executorsApi = false;
+        boolean triggerApi = false;
+        boolean recordsApi = false;
+        boolean recordApi = false;
+        boolean deleteApi = false;
+        for (JsonNode api : manifest.get("managementApis")) {
+            if (!"xxl-job-3".equals(api.get("pluginId").asString())) {
+                continue;
+            }
+            String method = api.get("method").asString();
+            String path = api.get("path").asString();
+            if ("GET".equals(method) && "/api/xxl-job/executors".equals(path)) {
+                executorsApi = true;
+            }
+            if ("POST".equals(method) && "/api/xxl-job/trigger".equals(path)) {
+                triggerApi = true;
+            }
+            if ("GET".equals(method) && "/api/xxl-job/records".equals(path)) {
+                recordsApi = true;
+            }
+            if ("GET".equals(method) && "/api/xxl-job/records/{id}".equals(path)) {
+                recordApi = true;
+            }
+            if ("DELETE".equals(method) && "/api/xxl-job/records".equals(path)) {
+                deleteApi = true;
+            }
+        }
+        assertTrue(executorsApi && triggerApi && recordsApi && recordApi && deleteApi,
+                manifest.get("managementApis").toString());
+        assertTrue(manifest.get("managementExamples").get("xxl-job-3").size() >= 3);
+        assertFalse(manifest.get("managementExamples").toString().contains("{{indexUrl}}"));
+        JsonNode openapi = mapper.readTree(get(indexPort, "/api/openapi.json").body());
+        assertEquals("3.0.3", openapi.get("openapi").asString());
+        assertTrue(openapi.get("paths").get("/api/xxl-job/records").has("get"));
+        assertTrue(openapi.get("paths").get("/api/xxl-job/records").has("delete"));
+        assertTrue(openapi.get("paths").get("/api/xxl-job/trigger").has("post"));
+
+        HttpResponse<String> llms = get(indexPort, "/llms.txt");
+        String text = llms.body();
+        assertTrue(text.contains("indexUrl: http://127.0.0.1:" + indexPort), text);
+        assertTrue(text.contains("## 管理 API"));
+        assertTrue(text.contains("DELETE /api/xxl-job/records"));
+        assertTrue(text.contains("curl -sS -X DELETE"));
+        assertTrue(text.contains("status=SUCCESS"));
+        assertTrue(text.contains("/api/openapi.json"));
+        assertFalse(text.contains("{{indexUrl}}"));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static String uniqueApp(String prefix) {
@@ -445,6 +533,12 @@ class XxlJobSimulatorTest {
     private HttpResponse<String> get(int port, String path) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(5)).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> delete(int port, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5)).DELETE().build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 

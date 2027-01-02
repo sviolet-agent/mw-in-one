@@ -3,6 +3,7 @@ package io.mwone.plugins.rocketmq;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -14,11 +15,18 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
+import org.apache.rocketmq.client.consumer.MessageSelector;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
+import org.apache.rocketmq.client.consumer.listener.ConsumeOrderlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerOrderly;
+import org.apache.rocketmq.client.exception.MQClientException;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.LocalTransactionState;
 import org.apache.rocketmq.client.producer.SendResult;
 import org.apache.rocketmq.client.producer.SendStatus;
+import org.apache.rocketmq.client.producer.TransactionListener;
+import org.apache.rocketmq.client.producer.TransactionMQProducer;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
 import org.apache.rocketmq.common.message.Message;
 import org.apache.rocketmq.common.message.MessageExt;
@@ -230,6 +238,169 @@ class RocketmqClientsTest {
         }
     }
 
+    @Test
+    void orderedConsumerConsumesMessagesAfterQueueLock() throws Exception {
+        String topic = "mw-topic-ordered-" + UUID.randomUUID();
+        String group = "mw-group-ordered-" + UUID.randomUUID();
+        DefaultMQProducer producer = newProducer();
+        DefaultMQPushConsumer consumer = newConsumer(group);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        consumer.subscribe(topic, "*");
+        consumer.registerMessageListener((MessageListenerOrderly) (messages, context) -> {
+            for (MessageExt message : messages) {
+                received.add(new String(message.getBody(), StandardCharsets.UTF_8));
+            }
+            return ConsumeOrderlyStatus.SUCCESS;
+        });
+        try {
+            producer.start();
+            consumer.start();
+            Thread.sleep(1500);
+            for (int i = 0; i < 5; i++) {
+                assertEquals(SendStatus.SEND_OK, producer.send(message(topic, "TagA", "ordered-" + i)).getSendStatus());
+            }
+            List<String> got = new ArrayList<>();
+            long deadline = System.currentTimeMillis() + 20000;
+            while (got.size() < 5 && System.currentTimeMillis() < deadline) {
+                String value = received.poll(500, TimeUnit.MILLISECONDS);
+                if (value != null) {
+                    got.add(value);
+                }
+            }
+            assertEquals(5, got.size(), "ordered consumer must receive every message after LOCK_BATCH_MQ: " + got);
+            assertEquals(java.util.Set.of("ordered-0", "ordered-1", "ordered-2", "ordered-3", "ordered-4"),
+                    new java.util.HashSet<>(got));
+        } finally {
+            shutdown(consumer, producer);
+        }
+    }
+
+    @Test
+    void sql92SubscriptionFiltersMessagesOnBroker() throws Exception {
+        String topic = "mw-topic-sql92-" + UUID.randomUUID();
+        String group = "mw-group-sql92-" + UUID.randomUUID();
+        DefaultMQProducer producer = newProducer();
+        producer.start();
+        try {
+            producer.send(withProperty(topic, "TagA", "in-range-1", "a", "1"));
+            producer.send(withProperty(topic, "TagA", "out-of-range-9", "a", "9"));
+            producer.send(withProperty(topic, "TagA", "in-range-2", "a", "2"));
+            producer.send(withProperty(topic, "TagA", "out-of-range-5", "a", "5"));
+        } finally {
+            producer.shutdown();
+        }
+
+        DefaultMQPushConsumer consumer = newConsumer(group);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        consumer.subscribe(topic, MessageSelector.bySql("a between 0 and 3"));
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            for (MessageExt message : messages) {
+                received.add(new String(message.getBody(), StandardCharsets.UTF_8));
+            }
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
+        try {
+            consumer.start();
+            List<String> got = new ArrayList<>();
+            long deadline = System.currentTimeMillis() + 20000;
+            while (got.size() < 2 && System.currentTimeMillis() < deadline) {
+                String value = received.poll(500, TimeUnit.MILLISECONDS);
+                if (value != null) {
+                    got.add(value);
+                }
+            }
+            assertEquals(java.util.Set.of("in-range-1", "in-range-2"), new java.util.HashSet<>(got));
+            assertTrue(received.poll(1200, TimeUnit.MILLISECONDS) == null,
+                    "messages not matching the SQL92 subscription must be filtered by the broker");
+        } finally {
+            shutdown(consumer, null);
+        }
+    }
+
+    @Test
+    void transactionalMessageIsRejectedAndNeverDelivered() throws Exception {
+        String topic = "mw-topic-tx-" + UUID.randomUUID();
+        String group = "mw-group-tx-" + UUID.randomUUID();
+        DefaultMQPushConsumer consumer = newConsumer(group);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        consumer.subscribe(topic, "*");
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            for (MessageExt message : messages) {
+                received.add(new String(message.getBody(), StandardCharsets.UTF_8));
+            }
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
+        TransactionMQProducer producer = new TransactionMQProducer("mw-tx-producer-" + UUID.randomUUID());
+        producer.setNamesrvAddr(NAMESRV);
+        producer.setSendMsgTimeout(8000);
+        producer.setRetryTimesWhenSendFailed(1);
+        producer.setTransactionListener(new TransactionListener() {
+            @Override
+            public LocalTransactionState executeLocalTransaction(Message msg, Object arg) {
+                return LocalTransactionState.UNKNOW;
+            }
+
+            @Override
+            public LocalTransactionState checkLocalTransaction(MessageExt msg) {
+                return LocalTransactionState.UNKNOW;
+            }
+        });
+        try {
+            consumer.start();
+            producer.start();
+            Thread.sleep(1200);
+            MQClientException failure = assertThrows(MQClientException.class,
+                    () -> producer.sendMessageInTransaction(message(topic, "TagA", "half-message"), null));
+            assertTrue(hasMessage(failure, "transaction messages are not supported"),
+                    "transaction rejection must be explicit: " + describeCauseChain(failure));
+            assertTrue(received.poll(1200, TimeUnit.MILLISECONDS) == null,
+                    "a rejected half message must never be delivered");
+        } finally {
+            try {
+                producer.shutdown();
+            } catch (RuntimeException ignored) {
+            }
+            shutdown(consumer, null);
+        }
+    }
+
+    @Test
+    void delayedMessageIsDeliveredAfterDelayLevel() throws Exception {
+        String topic = "mw-topic-delay-" + UUID.randomUUID();
+        String group = "mw-group-delay-" + UUID.randomUUID();
+        DefaultMQProducer producer = newProducer();
+        DefaultMQPushConsumer consumer = newConsumer(group);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        consumer.subscribe(topic, "*");
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            for (MessageExt message : messages) {
+                received.add(new String(message.getBody(), StandardCharsets.UTF_8));
+            }
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
+        try {
+            producer.start();
+            consumer.start();
+            Thread.sleep(1500);
+            Message delayed = message(topic, "TagA", "delayed-by-level-1");
+            delayed.setDelayTimeLevel(1);
+            long sentAt = System.currentTimeMillis();
+            assertEquals(SendStatus.SEND_OK, producer.send(delayed).getSendStatus());
+            assertTrue(received.poll(400, TimeUnit.MILLISECONDS) == null,
+                    "delay level 1 (1000 ms) must not deliver immediately");
+            String value = received.poll(10, TimeUnit.SECONDS);
+            long elapsed = System.currentTimeMillis() - sentAt;
+            assertEquals("delayed-by-level-1", value);
+            assertTrue(elapsed >= 800, "delayed message arrived too early: " + elapsed + " ms");
+        } finally {
+            shutdown(consumer, producer);
+        }
+    }
+
     private static DefaultMQProducer newProducer() throws Exception {
         DefaultMQProducer producer = new DefaultMQProducer("mw-producer-" + UUID.randomUUID());
         producer.setNamesrvAddr(NAMESRV);
@@ -248,6 +419,36 @@ class RocketmqClientsTest {
 
     private static Message message(String topic, String tag, String body) {
         return new Message(topic, tag, body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Message withProperty(String topic, String tag, String body, String key, String value) {
+        Message message = message(topic, tag, body);
+        message.putUserProperty(key, value);
+        return message;
+    }
+
+    private static boolean hasMessage(Throwable throwable, String expected) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current.getMessage() != null && current.getMessage().contains(expected)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static String describeCauseChain(Throwable throwable) {
+        StringBuilder sb = new StringBuilder();
+        Throwable current = throwable;
+        while (current != null) {
+            if (sb.length() > 0) {
+                sb.append(" <- ");
+            }
+            sb.append(current.getClass().getSimpleName()).append(": ").append(current.getMessage());
+            current = current.getCause();
+        }
+        return sb.toString();
     }
 
     private static void shutdown(DefaultMQPushConsumer consumer, DefaultMQProducer producer) {

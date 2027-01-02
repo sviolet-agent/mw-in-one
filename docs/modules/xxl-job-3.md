@@ -43,7 +43,7 @@ sim:
 | 端口 | 路由 | 用途 |
 | --- | --- | --- |
 | Admin 数据面端口（默认 8081） | `POST /api/registry`、`POST /api/registryRemove`、`POST /api/callback` | 执行器注册/心跳、移除、执行结果回调 |
-| 索引端口（默认 1234） | `POST /api/xxl-job/trigger`、`GET /api/xxl-job/records`、`GET /api/xxl-job/records/{id}`、`GET /api/xxl-job/executors`、`GET /pages/xxl-job-3/index.html` | 页面与自动化管理 API |
+| 索引端口（默认 1234） | `POST /api/xxl-job/trigger`、`GET /api/xxl-job/records`、`GET /api/xxl-job/records/{id}`、`DELETE /api/xxl-job/records`、`GET /api/xxl-job/executors`、`GET /pages/xxl-job-3/index.html` | 页面与自动化管理 API |
 
 端口隔离：
 
@@ -82,9 +82,11 @@ sim:
   - 其余情况 HTTP 200，返回触发记录 JSON（即使状态为 `NO_EXECUTOR`/`REJECTED`/`FAILED`/`TIMEOUT`）。
   - `waitMs=0` 为异步模式：执行器接受后立即返回当前记录（通常为 `RUNNING`），后续通过记录查询轮询。
   - `waitMs>0`：同步等待回调，直到成功/失败/超时；等待超时记录变为 `TIMEOUT`，**晚到的回调仍会把记录更新为最终结果**（`message` 带 `(received after wait timeout)` 说明）。
-- **`GET /api/xxl-job/records?limit=50`**：返回最新在前的记录数组；`limit <= 0` 返回空数组，超过 `max-records` 按上限截断。
+- **`GET /api/xxl-job/records?limit=50&status=`**：返回最新在前的记录数组；`limit <= 0` 返回空数组，超过 `max-records` 按上限截断；可选 `status` 在分页前过滤（大小写不敏感匹配 `RUNNING`/`SUCCESS`/`FAILED`/`TIMEOUT`/`NO_EXECUTOR`/`REJECTED`），非法状态返回 400 `{"error":"bad_request","message":"..."}`。
 - **`GET /api/xxl-job/records/{id}`**：返回单条记录；不存在（或已被上限淘汰）返回 HTTP 404 `{"error":"not_found","message":"..."}`。
 - **`GET /api/xxl-job/executors`**：返回当前存活执行器数组（已排除过期项），字段：`appName`、`address`、`alive`（列表内均为 `true`）、`registeredAt`、`lastRegistryTime`、`ageMs`。
+- **`DELETE /api/xxl-job/records`**：不带 `status` 时清空全部触发记录；带 `status` 时只清理该状态的记录。返回 `{"deleted":<移除条数>}`；非法状态返回 400；不影响已注册执行器。
+- **AI/CLI 文档**：`/llms.txt` 顶部给出 `indexUrl` 与统一“管理 API（Management APIs for AI/CLI）”章节，逐个列出方法、路径、请求头、请求/响应 JSON 示例与错误示例，并给出 3 条可复制 curl（触发并等待回调、查询成功记录、清空记录）；`/api/manifest` 提供同构的 `managementApis`、`managementExamples`、`managementNotes`，`/api/openapi.json` 提供 OpenAPI 3.0.3 文档。HTML 页面仅面向人类使用。
 
 ### 触发记录字段
 
@@ -314,6 +316,7 @@ curl -s -X POST 'http://localhost:8081/api/registry' \
 3. `recordsAreNewestFirstCappedAndQueryable`：`max-records` 上限淘汰、最新在前、`limit` 截断与 0 值、单条查询与 404。
 4. `managementApisPagesAndDataPlaneRoutesArePortIsolated`：管理 API/页面仅在索引端口、Admin 端口拒绝管理 API 与页面、数据面接口仅在 Admin 端口（索引端口 404）。
 5. `presentationExposesAdminAddressExecutorSnippetsAndPage`：`/api/overview` 与 `/llms.txt` 暴露 `xxl.job.admin.addresses`、执行器配置/触发片段、管理页路径与节点角色/端口。
+6. `recordsSupportStatusFilterCleanupAndAiDocs`：`status` 过滤（分页前过滤/大小写不敏感/非法值 400）、按状态与全量清理记录、`managementApis`/OpenAPI/`llms.txt` 文档与 curl 示例。
 
 令牌关闭回归（`XxlJobTokenDisabledTest`）：
 

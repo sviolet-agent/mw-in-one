@@ -1,6 +1,7 @@
 package io.mwone.plugins.xxljob;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -25,6 +26,8 @@ public final class XxlJobRecord {
     public static final String TIMEOUT = "TIMEOUT";
     public static final String NO_EXECUTOR = "NO_EXECUTOR";
     public static final String REJECTED = "REJECTED";
+    public static final List<String> STATUSES =
+            List.of(RUNNING, SUCCESS, FAILED, TIMEOUT, NO_EXECUTOR, REJECTED);
 
     private final long id;
     private final long logId;
@@ -79,6 +82,10 @@ public final class XxlJobRecord {
 
     public int jobId() {
         return jobId;
+    }
+
+    public synchronized String status() {
+        return status;
     }
 
     public long createdAt() {

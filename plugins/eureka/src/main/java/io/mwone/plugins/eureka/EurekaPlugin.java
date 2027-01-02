@@ -136,6 +136,7 @@ public class EurekaPlugin implements SimPlugin {
         ModeView mode = new ModeView("registry", "Eureka Server", summary, endpoints, snippets);
         List<PageView> pages = List.of(new PageView("Eureka 实例列表", "/pages/eureka/index.html",
                 "查看当前注册的实例、状态与最近续约时间"));
-        return new PluginPresentation(List.of(mode), pages);
+        return new PluginPresentation(List.of(mode), pages, EurekaManagementDocs.apis(),
+                EurekaManagementDocs.examples(), EurekaManagementDocs.notes());
     }
 }

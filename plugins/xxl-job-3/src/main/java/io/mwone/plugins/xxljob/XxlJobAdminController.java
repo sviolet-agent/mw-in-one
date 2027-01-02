@@ -3,8 +3,10 @@ package io.mwone.plugins.xxljob;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -70,9 +72,30 @@ public class XxlJobAdminController {
     }
 
     @GetMapping("/records")
-    public List<Map<String, Object>> records(
-            @RequestParam(value = "limit", defaultValue = "50") int limit) {
-        return store.list(limit);
+    public ResponseEntity<?> records(
+            @RequestParam(value = "limit", defaultValue = "50") int limit,
+            @RequestParam(value = "status", required = false) String status) {
+        String normalized;
+        try {
+            normalized = normalizeStatus(status);
+        } catch (IllegalArgumentException e) {
+            return badRequest(e.getMessage());
+        }
+        return ResponseEntity.ok(store.list(limit, normalized));
+    }
+
+    @DeleteMapping("/records")
+    public ResponseEntity<?> deleteRecords(@RequestParam(value = "status", required = false) String status) {
+        String normalized;
+        try {
+            normalized = normalizeStatus(status);
+        } catch (IllegalArgumentException e) {
+            return badRequest(e.getMessage());
+        }
+        int removed = store.clear(normalized);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("deleted", removed);
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/records/{id}")
@@ -109,6 +132,18 @@ public class XxlJobAdminController {
         error.put("error", "bad_request");
         error.put("message", message);
         return ResponseEntity.badRequest().body(error);
+    }
+
+    private static String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        if (!XxlJobRecord.STATUSES.contains(normalized)) {
+            throw new IllegalArgumentException("Unknown status: " + status + "; allowed: "
+                    + String.join(", ", XxlJobRecord.STATUSES));
+        }
+        return normalized;
     }
 
     private static String textField(JsonNode root, String field) {

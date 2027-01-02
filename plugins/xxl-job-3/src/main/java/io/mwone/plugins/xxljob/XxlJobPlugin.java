@@ -53,7 +53,9 @@ public class XxlJobPlugin implements SimPlugin {
                                 + "alive executor /run and waits for the callback up to waitMs (0..10000, default 3000)",
                         "Trigger records in memory (newest first, bounded by max-records), queryable by list and id, "
                                 + "including late callbacks after a wait timeout",
-                        "Management page at /pages/xxl-job-3/index.html; management APIs only on the index port"),
+                        "Management page at /pages/xxl-job-3/index.html; management APIs only on the index port",
+                        "AI/CLI management API: executors, trigger, record list/detail, status filtering and "
+                                + "record cleanup (DELETE /api/xxl-job/records); OpenAPI and curl examples in /llms.txt"),
                 List.of(
                         "Cron/scheduled dispatch, job info/group management, MySQL persistence, execution log storage",
                         "GLUE modes (online source compile), routing strategy variants (first alive executor only), "
@@ -155,6 +157,7 @@ public class XxlJobPlugin implements SimPlugin {
         ModeView mode = new ModeView("admin", "XXL-JOB Admin（手动触发）", summary, endpoints, snippets);
         List<PageView> pages = List.of(new PageView("XXL-JOB 调度中心", "/pages/xxl-job-3/index.html",
                 "查看已注册执行器、手动触发 JobHandler 并轮询触发记录与回调结果"));
-        return new PluginPresentation(List.of(mode), pages);
+        return new PluginPresentation(List.of(mode), pages, XxlJobManagementDocs.apis(),
+                XxlJobManagementDocs.examples(), XxlJobManagementDocs.notes(base));
     }
 }

@@ -258,6 +258,97 @@ class ApolloSimulatorTest {
         assertEquals(404, get(CONFIG_PORT_1, "/pages/apollo-3/index.html").statusCode());
     }
 
+    @Test
+    void managementApiSupportsFormatOverrideDeleteAndAiDocs() throws Exception {
+        String app = "ai-docs-" + Long.toString(System.nanoTime(), 36);
+        Map<String, Object> request = new java.util.LinkedHashMap<>();
+        request.put("content", "server:\\n  name: demo\\n");
+        request.put("format", "yaml");
+        HttpResponse<String> published = put(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application",
+                mapper.writeValueAsString(request));
+        assertEquals(200, published.statusCode(), published.body());
+        JsonNode detail = mapper.readTree(published.body());
+        assertEquals("yaml", detail.get("format").asString());
+        assertEquals("YAML", detail.get("formatName").asString());
+        assertEquals("server:\\n  name: demo\\n", detail.get("content").asString());
+        assertNotNull(detail.get("releaseKey").asString());
+
+        JsonNode list = mapper.readTree(get(indexPort, "/api/plugins/apollo-3/configs").body());
+        JsonNode summary = null;
+        for (JsonNode candidate : list) {
+            if (app.equals(candidate.get("appId").asString())
+                    && "application".equals(candidate.get("namespace").asString())) {
+                summary = candidate;
+            }
+        }
+        assertNotNull(summary, list.toString());
+        assertFalse(summary.has("content"), "list entries must be metadata-only: " + summary);
+        assertEquals("yaml", summary.get("format").asString());
+        assertEquals("YAML", summary.get("formatName").asString());
+        assertEquals("server:\\n  name: demo\\n".length(), summary.get("size").asInt());
+        assertTrue(summary.get("releaseKey").asString().equals(detail.get("releaseKey").asString()));
+        assertTrue(summary.get("updatedAt").asLong() > 0);
+
+        HttpResponse<String> deleted = delete(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application");
+        assertEquals(200, deleted.statusCode(), deleted.body());
+        assertTrue(mapper.readTree(deleted.body()).get("deleted").asBoolean());
+        HttpResponse<String> deletedAgain = delete(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application");
+        assertEquals(200, deletedAgain.statusCode());
+        assertFalse(mapper.readTree(deletedAgain.body()).get("deleted").asBoolean());
+        assertEquals(404, get(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application").statusCode());
+        assertEquals(404, get(CONFIG_PORT_1, "/configs/" + app + "/default/application").statusCode());
+
+        JsonNode manifest = mapper.readTree(get(indexPort, "/api/manifest").body());
+        boolean listApi = false;
+        boolean detailApi = false;
+        boolean publishApi = false;
+        boolean deleteApi = false;
+        for (JsonNode api : manifest.get("managementApis")) {
+            if (!"apollo-3".equals(api.get("pluginId").asString())) {
+                continue;
+            }
+            String method = api.get("method").asString();
+            String path = api.get("path").asString();
+            if ("GET".equals(method) && "/api/plugins/apollo-3/configs".equals(path)) {
+                listApi = true;
+            }
+            if ("GET".equals(method) && path.endsWith("/configs/{appId}/{cluster}/{namespace}")) {
+                detailApi = true;
+            }
+            if ("PUT".equals(method) && path.endsWith("/configs/{appId}/{cluster}/{namespace}")) {
+                publishApi = true;
+            }
+            if ("DELETE".equals(method) && path.endsWith("/configs/{appId}/{cluster}/{namespace}")) {
+                deleteApi = true;
+            }
+        }
+        assertTrue(listApi && detailApi && publishApi && deleteApi, manifest.get("managementApis").toString());
+        assertTrue(manifest.get("managementExamples").get("apollo-3").size() >= 3);
+        assertFalse(manifest.get("managementExamples").toString().contains("{{indexUrl}}"));
+
+        JsonNode openapi = mapper.readTree(get(indexPort, "/api/openapi.json").body());
+        assertEquals("3.0.3", openapi.get("openapi").asString());
+        assertTrue(openapi.get("paths").has("/api/plugins/apollo-3/configs"));
+        JsonNode configPath = openapi.get("paths").get("/api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}");
+        assertTrue(configPath.has("get") && configPath.has("put") && configPath.has("delete"));
+        assertTrue(configPath.get("put").get("requestBody").get("content").has("application/json"));
+
+        HttpResponse<String> llms = get(indexPort, "/llms.txt");
+        assertEquals(200, llms.statusCode());
+        String text = llms.body();
+        assertTrue(text.contains("indexUrl: http://127.0.0.1:" + indexPort), text);
+        assertTrue(text.contains("## 管理 API"));
+        assertTrue(text.contains("DELETE /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}"));
+        assertTrue(text.contains("curl -sS -X PUT"));
+        assertTrue(text.contains("/api/openapi.json"));
+        assertTrue(text.contains("releaseKey"));
+        assertFalse(text.contains("{{indexUrl}}"));
+    }
+
     private JsonNode publish(int index, String appId, String cluster, String namespace, String content) throws Exception {
         String body = mapper.writeValueAsString(Map.of("content", content));
         HttpResponse<String> response = put(index,
@@ -282,6 +373,12 @@ class ApolloSimulatorTest {
                 .timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8)).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> delete(int port, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5)).DELETE().build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 

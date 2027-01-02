@@ -40,17 +40,24 @@ public class RocketmqPlugin implements SimPlugin {
                         "SEND_MESSAGE / SEND_MESSAGE_V2 with message properties and msgId/queueOffset response",
                         "PULL_MESSAGE with long polling, PULL_NOT_FOUND / OFFSET_MOVED handling and message store encoding",
                         "Consumer heartbeat, unregister, consumer-list lookup for rebalance, GET_MAX_OFFSET / GET_MIN_OFFSET",
-                        "QUERY_CONSUMER_OFFSET / UPDATE_CONSUMER_OFFSET per consumer group and queue"),
+                        "QUERY_CONSUMER_OFFSET / UPDATE_CONSUMER_OFFSET per consumer group and queue",
+                        "LOCK_BATCH_MQ / UNLOCK_BATCH_MQ queue locks for MessageListenerOrderly / ordered consumers",
+                        "Delay delivery by DELAY levels 1..18 and TIMER_DELAY_MS / TIMER_DELAY_SEC / TIMER_DELIVER_MS",
+                        "Broker-side SQL92 subset filtering for pulls (AND/OR/NOT, comparisons, BETWEEN, IN, "
+                                + "IS [NOT] NULL, LIKE, TRUE/FALSE, single-quoted strings and numeric coercion)"),
                 List.of(
                         "RocketMQ gRPC (5.x proxy protocol) - planned as a separate module",
                         "Persistence, HA/replication, broker registration, multi-broker routing",
-                        "Batch send, transactional messages, delay/scheduled delivery, retry/DLQ, message trace",
-                        "Broker-side tag/SQL filtering (TAG filtering is still applied by the push consumer client)",
+                        "Batch send, transactional messages (half message / END_TRANSACTION / CHECK_TRANSACTION_STATE "
+                                + "are rejected with REQUEST_CODE_NOT_SUPPORTED), retry/DLQ, message trace",
+                        "Broker-side TAG filtering (TAG filtering is still applied by the push consumer client); "
+                                + "SQL92 support is limited to the documented subset",
                         "Admin/management request codes beyond the classic producer/consumer path"),
                 List.of(
                         "All messages, offsets and consumer membership live in memory; restart loses them",
                         "One NameServer and one master broker (brokerId 0); no slave, failover or VIP channel",
-                        "Batch send requests are rejected; delayed properties do not delay delivery",
+                        "Batch sends and transactional messages are rejected; invalid or out-of-range delay attributes "
+                                + "are rejected with INVALID_PARAMETER",
                         "Messages are capped per queue (default 10000) and sends fail with SYSTEM_BUSY beyond the cap",
                         "Broadcast consumers share the same group-offset store as clustering consumers"),
                 60);

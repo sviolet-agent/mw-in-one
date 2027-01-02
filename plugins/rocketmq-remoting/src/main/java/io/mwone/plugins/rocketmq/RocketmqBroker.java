@@ -26,9 +26,16 @@ import tools.jackson.databind.JsonNode;
 final class RocketmqBroker {
 
     private static final int MESSAGE_MAGIC_CODE = -626843481;
-    private static final char PROPERTY_SEPARATOR = '\u0001';
-    private static final char NAME_VALUE_SEPARATOR = '\u0002';
+    private static final char NAME_VALUE_SEPARATOR = 1;
+    private static final char PROPERTY_SEPARATOR = 2;
     private static final String UNIQ_KEY = "UNIQ_KEY";
+    private static final long LOCK_MAX_LIVE_MS = 60_000L;
+    private static final long[] DELAY_LEVEL_MS = {
+            1_000L, 5_000L, 10_000L, 30_000L,
+            60_000L, 120_000L, 180_000L, 240_000L, 300_000L,
+            360_000L, 420_000L, 480_000L, 540_000L, 600_000L,
+            1_200_000L, 1_800_000L, 3_600_000L, 7_200_000L
+    };
 
     private final RocketmqProperties properties;
     private final ScheduledExecutorService timer;
@@ -38,6 +45,9 @@ final class RocketmqBroker {
     private final Map<String, Map<String, Long>> consumers = new HashMap<>();
     private final Map<String, Set<String>> clientGroups = new HashMap<>();
     private final Map<String, List<PullWaiter>> pullWaiters = new HashMap<>();
+    private final Map<String, Map<String, LockEntry>> queueLocks = new HashMap<>();
+    private final Map<String, Integer> pendingByQueue = new HashMap<>();
+    private final Map<String, FilterSpec> subscriptionFilters = new HashMap<>();
     private final AtomicLong messageSeq = new AtomicLong();
     private long commitLogOffset;
 
@@ -82,10 +92,25 @@ final class RocketmqBroker {
             case 38: // GET_CONSUMER_LIST_BY_GROUP
                 return consumerList(request);
             case 46: // CHECK_CLIENT_CONFIG
-                return RemotingCodec.Response.ok(Map.of(), null);
+                return checkClientConfig(request);
             case 36: // CONSUMER_SEND_MSG_BACK
                 return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
                         "CONSUMER_SEND_MSG_BACK is not supported by mw-in-one broker");
+            case 37: // END_TRANSACTION
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
+                        "END_TRANSACTION (transaction commit/rollback) is not supported by mw-in-one broker; "
+                                + "transaction messages are rejected at send time");
+            case 39: // CHECK_TRANSACTION_STATE
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
+                        "CHECK_TRANSACTION_STATE (transaction state check) is not supported by mw-in-one broker; "
+                                + "transaction messages are rejected at send time");
+            case 41: // LOCK_BATCH_MQ
+                return lockBatch(request);
+            case 42: // UNLOCK_BATCH_MQ
+                return unlockBatch(request);
+            case 320: // SEND_BATCH_MESSAGE
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
+                        "batch messages are not supported by mw-in-one broker");
             default:
                 return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
                         "request code " + request.code() + " is not supported by mw-in-one broker");
@@ -118,6 +143,11 @@ final class RocketmqBroker {
             return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
                     "batch messages are not supported by mw-in-one broker");
         }
+        if (isTransactionMessage(sysFlag, props)) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_REQUEST_CODE_NOT_SUPPORTED,
+                    "transaction messages are not supported by mw-in-one broker (half message / transaction "
+                            + "commit-rollback are rejected)");
+        }
         if (topic.getBytes(StandardCharsets.UTF_8).length > 127) {
             return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
                     "topic is too long (max 127 UTF-8 bytes)");
@@ -129,13 +159,21 @@ final class RocketmqBroker {
         }
         TopicQueues tq = ensureTopicLocked(topic);
         List<StoredMessage> queue = tq.queues.get(queueId);
-        if (queue.size() >= Math.max(1, properties.getMaxMessagesPerQueue())) {
+        long now = System.currentTimeMillis();
+        long delayMs;
+        try {
+            delayMs = resolveDelayMs(props, now);
+        } catch (IllegalArgumentException e) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER, e.getMessage());
+        }
+        String queueKey = queueKey(topic, queueId);
+        int pending = pendingByQueue.getOrDefault(queueKey, 0);
+        int maxPerQueue = Math.max(1, properties.getMaxMessagesPerQueue());
+        if ((long) queue.size() + pending >= maxPerQueue) {
             return RemotingCodec.Response.error(RemotingCodec.RESPONSE_SYSTEM_BUSY,
                     "topic queue is full (sim.plugins.rocketmq-remoting.max-messages-per-queue="
                             + properties.getMaxMessagesPerQueue() + ")");
         }
-        long now = System.currentTimeMillis();
-        long queueOffset = queue.size();
         byte[] body = request.body() == null ? new byte[0] : request.body();
         String msgId = propertyValue(props, UNIQ_KEY);
         if (msgId == null || msgId.isBlank()) {
@@ -153,17 +191,109 @@ final class RocketmqBroker {
         message.storeHost = hostBytes(localAddress(connection), properties.getBrokerPort());
         message.reconsumeTimes = reconsumeTimes;
         message.properties = props;
-        message.queueOffset = queueOffset;
-        message.commitLogOffset = commitLogOffset++;
-        queue.add(message);
 
         Map<String, String> responseExt = new LinkedHashMap<>();
         responseExt.put("msgId", msgId);
         responseExt.put("queueId", String.valueOf(queueId));
+        if (delayMs > 0) {
+            long approximateOffset = queue.size() + pending;
+            message.queueOffset = approximateOffset;
+            message.commitLogOffset = commitLogOffset++;
+            pendingByQueue.merge(queueKey, 1, Integer::sum);
+            timer.schedule(() -> deliverDelayed(queueKey, topic, queueId, message), delayMs, TimeUnit.MILLISECONDS);
+            responseExt.put("queueOffset", String.valueOf(approximateOffset));
+            return RemotingCodec.Response.ok(responseExt, null);
+        }
+        long queueOffset = queue.size();
+        message.queueOffset = queueOffset;
+        message.commitLogOffset = commitLogOffset++;
+        queue.add(message);
         responseExt.put("queueOffset", String.valueOf(queueOffset));
 
         wakeWaitersLocked(topic, queueId, outbound);
         return RemotingCodec.Response.ok(responseExt, null);
+    }
+
+    private static boolean isTransactionMessage(int sysFlag, String properties) {
+        if ((sysFlag & 12) != 0) {
+            return true;
+        }
+        return Boolean.parseBoolean(propertyValue(properties, "TRAN_MSG"));
+    }
+
+    private static long resolveDelayMs(String properties, long now) {
+        String levelValue = propertyValue(properties, "DELAY");
+        if (levelValue != null && !levelValue.isBlank()) {
+            int level;
+            try {
+                level = Integer.parseInt(levelValue.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("invalid delay level: " + levelValue);
+            }
+            if (level < 1 || level > DELAY_LEVEL_MS.length) {
+                throw new IllegalArgumentException("delay level must be in 1.." + DELAY_LEVEL_MS.length
+                        + ": " + levelValue);
+            }
+            return DELAY_LEVEL_MS[level - 1];
+        }
+        String delayMs = propertyValue(properties, "TIMER_DELAY_MS");
+        if (delayMs != null && !delayMs.isBlank()) {
+            return parseDelayMillis(delayMs, "TIMER_DELAY_MS");
+        }
+        String delaySec = propertyValue(properties, "TIMER_DELAY_SEC");
+        if (delaySec != null && !delaySec.isBlank()) {
+            long seconds = parseDelayMillis(delaySec, "TIMER_DELAY_SEC");
+            if (seconds > Long.MAX_VALUE / 1000L) {
+                throw new IllegalArgumentException("TIMER_DELAY_SEC is too large: " + delaySec);
+            }
+            return seconds * 1000L;
+        }
+        String deliverAt = propertyValue(properties, "TIMER_DELIVER_MS");
+        if (deliverAt != null && !deliverAt.isBlank()) {
+            long timestamp = parseDelayMillis(deliverAt, "TIMER_DELIVER_MS");
+            return Math.max(0L, timestamp - now);
+        }
+        return 0L;
+    }
+
+    private static long parseDelayMillis(String value, String field) {
+        try {
+            long parsed = Long.parseLong(value.trim());
+            if (parsed < 0) {
+                throw new IllegalArgumentException(field + " must not be negative: " + value);
+            }
+            return parsed;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(field + " is not a valid number: " + value);
+        }
+    }
+
+    private void deliverDelayed(String queueKey, String topic, int queueId, StoredMessage message) {
+        List<Outbound> outbound = new ArrayList<>();
+        synchronized (lock) {
+            TopicQueues tq = ensureTopicLocked(topic);
+            List<StoredMessage> queue = tq.queues.get(queueId);
+            int maxPerQueue = Math.max(1, properties.getMaxMessagesPerQueue());
+            if (queue.size() >= maxPerQueue) {
+                timer.schedule(() -> deliverDelayed(queueKey, topic, queueId, message),
+                        100L, TimeUnit.MILLISECONDS);
+                return;
+            }
+            Integer pending = pendingByQueue.get(queueKey);
+            if (pending != null) {
+                if (pending <= 1) {
+                    pendingByQueue.remove(queueKey);
+                } else {
+                    pendingByQueue.put(queueKey, pending - 1);
+                }
+            }
+            message.queueOffset = queue.size();
+            queue.add(message);
+            wakeWaitersLocked(topic, queueId, outbound);
+        }
+        for (Outbound o : outbound) {
+            o.send();
+        }
     }
 
     private int propertiesQueueNums() {
@@ -192,6 +322,32 @@ final class RocketmqBroker {
             return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
                     "queueId " + queueId + " is out of range [0, " + (queueNums - 1) + "]");
         }
+        Sql92Filter filter = null;
+        String expressionType = RemotingCodec.ext(request, "expressionType");
+        String subscription = RemotingCodec.ext(request, "subscription");
+        if (expressionType != null && !expressionType.isBlank() && !"TAG".equalsIgnoreCase(expressionType)) {
+            if (!"SQL92".equalsIgnoreCase(expressionType)) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                        "unsupported pull expressionType '" + expressionType + "'; supported: TAG, SQL92");
+            }
+            if (subscription == null || subscription.isBlank()) {
+                String group = RemotingCodec.ext(request, "consumerGroup");
+                FilterSpec spec = group == null ? null : subscriptionFilters.get(group + "@" + topic);
+                if (spec != null && "SQL92".equalsIgnoreCase(spec.expressionType())) {
+                    subscription = spec.expression();
+                }
+            }
+            if (subscription == null || subscription.isBlank()) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                        "SQL92 pull requires a non-empty subscription expression");
+            }
+            try {
+                filter = Sql92Filter.compile(subscription);
+            } catch (IllegalArgumentException e) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                        "invalid SQL92 subscription: " + e.getMessage());
+            }
+        }
         TopicQueues tq = ensureTopicLocked(topic);
         List<StoredMessage> queue = tq.queues.get(queueId);
         long maxOffset = queue.size();
@@ -201,9 +357,13 @@ final class RocketmqBroker {
                     pullExt(maxOffset, 0, maxOffset));
         }
         if (offset < maxOffset) {
-            int count = (int) Math.min(maxMsgNums, maxOffset - offset);
-            byte[] body = encodeMessages(queue, (int) offset, count);
-            return RemotingCodec.Response.ok(pullExt(offset + count, 0, maxOffset), body);
+            PullScan scan = scanMessages(queue, (int) offset, maxMsgNums, filter);
+            if (!scan.messages().isEmpty()) {
+                return RemotingCodec.Response.ok(pullExt(scan.nextOffset(), 0, maxOffset),
+                        encodeMessages(scan.messages()));
+            }
+            // SQL92 subscription matched nothing in the scanned range; long-poll from the end.
+            offset = scan.nextOffset();
         }
         long holdMs = Math.min(Math.max(0, suspendTimeout), Math.max(0, properties.getMaxPullHoldMs()));
         if (holdMs <= 0) {
@@ -211,7 +371,7 @@ final class RocketmqBroker {
                     "no matched message", pullExt(maxOffset, 0, maxOffset));
         }
         PullWaiter waiter = new PullWaiter(connection, request.opaque(), request.version(), topic, queueId,
-                offset, maxMsgNums);
+                offset, maxMsgNums, filter);
         pullWaiters.computeIfAbsent(waiter.queueKey(), k -> new ArrayList<>()).add(waiter);
         waiter.timeoutFuture = timer.schedule(() -> onPullTimeout(waiter), holdMs, TimeUnit.MILLISECONDS);
         return null; // response is sent when a message arrives or the long poll times out
@@ -229,15 +389,18 @@ final class RocketmqBroker {
             if (waiter.done || waiter.offset >= maxOffset) {
                 continue;
             }
+            PullScan scan = scanMessages(queue, (int) waiter.offset, waiter.maxMsgNums, waiter.filter);
+            waiter.offset = scan.nextOffset();
+            if (scan.messages().isEmpty()) {
+                continue;
+            }
             waiter.done = true;
             waiters.remove(waiter);
             if (waiter.timeoutFuture != null) {
                 waiter.timeoutFuture.cancel(false);
             }
-            int count = (int) Math.min(waiter.maxMsgNums, maxOffset - waiter.offset);
-            byte[] body = encodeMessages(queue, (int) waiter.offset, count);
             RemotingCodec.Response response = RemotingCodec.Response.ok(
-                    pullExt(waiter.offset + count, 0, maxOffset), body);
+                    pullExt(scan.nextOffset(), 0, maxOffset), encodeMessages(scan.messages()));
             outbound.add(new Outbound(waiter.connection, waiter.opaque, waiter.version, response));
         }
         if (waiters.isEmpty()) {
@@ -284,10 +447,22 @@ final class RocketmqBroker {
         return tq.queues.get(queueId).size();
     }
 
-    private byte[] encodeMessages(List<StoredMessage> queue, int from, int count) {
+    private PullScan scanMessages(List<StoredMessage> queue, int start, int maxMsgNums, Sql92Filter filter) {
+        List<StoredMessage> selected = new ArrayList<>();
+        int index = start;
+        while (index < queue.size() && selected.size() < maxMsgNums) {
+            StoredMessage message = queue.get(index++);
+            if (filter == null || filter.matches(message.properties)) {
+                selected.add(message);
+            }
+        }
+        return new PullScan(selected, index);
+    }
+
+    private byte[] encodeMessages(List<StoredMessage> messages) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        for (int i = 0; i < count; i++) {
-            byte[] encoded = queue.get(from + i).encode();
+        for (StoredMessage message : messages) {
+            byte[] encoded = message.encode();
             out.write(encoded, 0, encoded.length);
         }
         return out.toByteArray();
@@ -364,6 +539,12 @@ final class RocketmqBroker {
                             String group = RemotingCodec.text(consumerData, "groupName");
                             if (group != null && !group.isBlank()) {
                                 registerConsumerLocked(group, clientId, now);
+                                JsonNode subscriptions = consumerData.get("subscriptionDataSet");
+                                if (subscriptions != null && subscriptions.isArray()) {
+                                    for (JsonNode subscription : subscriptions) {
+                                        registerSubscriptionLocked(group, subscription);
+                                    }
+                                }
                             }
                         }
                     }
@@ -417,6 +598,13 @@ final class RocketmqBroker {
                 clientGroups.remove(clientId);
             }
         }
+        Map<String, LockEntry> groupLocks = queueLocks.get(group);
+        if (groupLocks != null) {
+            groupLocks.entrySet().removeIf(entry -> clientId.equals(entry.getValue().clientId));
+            if (groupLocks.isEmpty()) {
+                queueLocks.remove(group);
+            }
+        }
     }
 
     private RemotingCodec.Response consumerList(RemotingCodec.Request request) {
@@ -437,6 +625,59 @@ final class RocketmqBroker {
         return RemotingCodec.Response.ok(Map.of(), RemotingCodec.jsonBytes(body));
     }
 
+    private RemotingCodec.Response checkClientConfig(RemotingCodec.Request request) {
+        JsonNode root;
+        try {
+            root = RemotingCodec.jsonTree(request.body());
+        } catch (IllegalArgumentException e) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "invalid CHECK_CLIENT_CONFIG body: " + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "CHECK_CLIENT_CONFIG body must be a JSON object");
+        }
+        String group = RemotingCodec.text(root, "group");
+        JsonNode subscription = root.get("subscriptionData");
+        if (subscription == null || !subscription.isObject()) {
+            return RemotingCodec.Response.ok(Map.of(), null);
+        }
+        String expressionType = RemotingCodec.text(subscription, "expressionType");
+        String expression = RemotingCodec.text(subscription, "subString");
+        String topic = RemotingCodec.text(subscription, "topic");
+        if (expressionType != null && !expressionType.isBlank() && !"TAG".equalsIgnoreCase(expressionType)) {
+            if (!"SQL92".equalsIgnoreCase(expressionType)) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                        "unsupported filter expressionType '" + expressionType + "'; supported: TAG, SQL92");
+            }
+            try {
+                Sql92Filter.compile(expression);
+            } catch (IllegalArgumentException e) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_SUBSCRIPTION_PARSE_FAILED,
+                        "invalid SQL92 subscription: " + e.getMessage());
+            }
+        }
+        if (group != null && !group.isBlank() && topic != null && !topic.isBlank()) {
+            registerSubscriptionLocked(group, subscription);
+        }
+        return RemotingCodec.Response.ok(Map.of(), null);
+    }
+
+    private void registerSubscriptionLocked(String group, JsonNode subscription) {
+        String topic = RemotingCodec.text(subscription, "topic");
+        if (topic == null || topic.isBlank()) {
+            return;
+        }
+        String expressionType = RemotingCodec.text(subscription, "expressionType");
+        String expression = RemotingCodec.text(subscription, "subString");
+        String key = group + "@" + topic;
+        if (expressionType == null || expressionType.isBlank() || "TAG".equalsIgnoreCase(expressionType)) {
+            subscriptionFilters.remove(key);
+            return;
+        }
+        subscriptionFilters.put(key, new FilterSpec(expressionType, expression == null ? "" : expression));
+    }
+
     private void pruneStaleConsumersLocked(long now) {
         long timeoutMs = Math.max(1, properties.getConsumerTimeoutSeconds()) * 1000L;
         for (String group : new ArrayList<>(consumers.keySet())) {
@@ -448,6 +689,117 @@ final class RocketmqBroker {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ ordered-consumer queue locks
+
+    private RemotingCodec.Response lockBatch(RemotingCodec.Request request) {
+        JsonNode root;
+        try {
+            root = RemotingCodec.jsonTree(request.body());
+        } catch (IllegalArgumentException e) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "invalid LOCK_BATCH_MQ body: " + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "LOCK_BATCH_MQ body must be a JSON object");
+        }
+        String group = RemotingCodec.text(root, "consumerGroup");
+        String clientId = RemotingCodec.text(root, "clientId");
+        JsonNode mqSet = root.get("mqSet");
+        if (group == null || group.isBlank() || clientId == null || clientId.isBlank()
+                || mqSet == null || !mqSet.isArray()) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "LOCK_BATCH_MQ requires consumerGroup, clientId and mqSet");
+        }
+        long now = System.currentTimeMillis();
+        Map<String, LockEntry> locks = queueLocks.computeIfAbsent(group, k -> new HashMap<>());
+        List<Map<String, Object>> lockedMqs = new ArrayList<>();
+        for (JsonNode mq : mqSet) {
+            String topic = RemotingCodec.text(mq, "topic");
+            Integer queueId = jsonInt(mq, "queueId");
+            if (topic == null || topic.isBlank() || queueId == null) {
+                return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                        "LOCK_BATCH_MQ mqSet entries require topic and queueId");
+            }
+            String key = queueKey(topic, queueId);
+            LockEntry existing = locks.get(key);
+            if (existing == null || clientId.equals(existing.clientId)
+                    || now - existing.lastUpdate > LOCK_MAX_LIVE_MS) {
+                locks.put(key, new LockEntry(clientId, now));
+                Map<String, Object> locked = new LinkedHashMap<>();
+                locked.put("topic", topic);
+                String brokerName = RemotingCodec.text(mq, "brokerName");
+                locked.put("brokerName", brokerName == null || brokerName.isBlank()
+                        ? properties.getBrokerName() : brokerName);
+                locked.put("queueId", queueId);
+                lockedMqs.add(locked);
+            }
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("lockOKMQSet", lockedMqs);
+        return RemotingCodec.Response.ok(Map.of(), RemotingCodec.jsonBytes(body));
+    }
+
+    private RemotingCodec.Response unlockBatch(RemotingCodec.Request request) {
+        JsonNode root;
+        try {
+            root = RemotingCodec.jsonTree(request.body());
+        } catch (IllegalArgumentException e) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "invalid UNLOCK_BATCH_MQ body: " + e.getMessage());
+        }
+        if (root == null || !root.isObject()) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "UNLOCK_BATCH_MQ body must be a JSON object");
+        }
+        String group = RemotingCodec.text(root, "consumerGroup");
+        String clientId = RemotingCodec.text(root, "clientId");
+        JsonNode mqSet = root.get("mqSet");
+        if (group == null || group.isBlank() || clientId == null || clientId.isBlank()
+                || mqSet == null || !mqSet.isArray()) {
+            return RemotingCodec.Response.error(RemotingCodec.RESPONSE_INVALID_PARAMETER,
+                    "UNLOCK_BATCH_MQ requires consumerGroup, clientId and mqSet");
+        }
+        Map<String, LockEntry> locks = queueLocks.get(group);
+        if (locks != null) {
+            for (JsonNode mq : mqSet) {
+                String topic = RemotingCodec.text(mq, "topic");
+                Integer queueId = jsonInt(mq, "queueId");
+                if (topic == null || topic.isBlank() || queueId == null) {
+                    continue;
+                }
+                String key = queueKey(topic, queueId);
+                LockEntry existing = locks.get(key);
+                if (existing != null && clientId.equals(existing.clientId)) {
+                    locks.remove(key);
+                }
+            }
+            if (locks.isEmpty()) {
+                queueLocks.remove(group);
+            }
+        }
+        return RemotingCodec.Response.ok(Map.of(), null);
+    }
+
+    private static Integer jsonInt(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isNumber()) {
+            return value.asInt();
+        }
+        try {
+            return Integer.parseInt(value.asString().trim());
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String queueKey(String topic, int queueId) {
+        return topic + "@" + queueId;
     }
 
     // ------------------------------------------------------------------ topics/helpers
@@ -575,13 +927,14 @@ final class RocketmqBroker {
         final int version;
         final String topic;
         final int queueId;
-        final long offset;
+        long offset;
         final int maxMsgNums;
+        final Sql92Filter filter;
         ScheduledFuture<?> timeoutFuture;
         boolean done;
 
         PullWaiter(RemotingConnection connection, int opaque, int version, String topic, int queueId,
-                   long offset, int maxMsgNums) {
+                   long offset, int maxMsgNums, Sql92Filter filter) {
             this.connection = connection;
             this.opaque = opaque;
             this.version = version;
@@ -589,11 +942,28 @@ final class RocketmqBroker {
             this.queueId = queueId;
             this.offset = offset;
             this.maxMsgNums = maxMsgNums;
+            this.filter = filter;
         }
 
         String queueKey() {
             return topic + "@" + queueId;
         }
+    }
+
+    private record PullScan(List<StoredMessage> messages, int nextOffset) {
+    }
+
+    private static final class LockEntry {
+        final String clientId;
+        final long lastUpdate;
+
+        LockEntry(String clientId, long lastUpdate) {
+            this.clientId = clientId;
+            this.lastUpdate = lastUpdate;
+        }
+    }
+
+    private record FilterSpec(String expressionType, String expression) {
     }
 
     private record Outbound(RemotingConnection connection, int opaque, int version,

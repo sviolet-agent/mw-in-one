@@ -137,13 +137,14 @@
         configs = data || [];
         if (preferKey) {
           selectedKey = preferKey;
-          var found = configs.filter(function (c) { return keyOf(c) === preferKey; })[0];
-          if (found) fillForm(found);
         } else if (configs.length && selectedKey === null) {
           selectedKey = keyOf(configs[0]);
-          fillForm(configs[0]);
         }
         renderList();
+        if (selectedKey && !preferKey) {
+          var found = configs.filter(function (c) { return keyOf(c) === selectedKey; })[0];
+          if (found) selectConfig(selectedKey);
+        }
       })
       .catch(function (err) {
         listEl.innerHTML = '<div class="status err">加载失败：' + esc(err.message) + '</div>';

@@ -47,4 +47,23 @@ public enum ConfigFormat {
         }
         return PROPERTIES;
     }
+
+    /**
+     * Parses an explicit format name from a management request (case-insensitive).
+     *
+     * @return the parsed format, or {@code null} when the value is blank
+     * @throws IllegalArgumentException when the value is not a supported format
+     */
+    public static ConfigFormat parse(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        for (ConfigFormat format : values()) {
+            if (format.extension.equals(normalized)) {
+                return format;
+            }
+        }
+        throw new IllegalArgumentException("format 只能为 properties、yaml、yml、json、txt 或 xml: " + value);
+    }
 }

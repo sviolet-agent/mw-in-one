@@ -40,6 +40,14 @@ public class IndexApiController {
                 .body(infoService.manifest(host, request.getLocalPort()));
     }
 
+    @org.springframework.web.bind.annotation.GetMapping(value = "/api/openapi.json",
+            produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, Object>> openapi(HttpServletRequest request) {
+        String host = AddressResolver.resolveHost(request, properties);
+        return withHeaders(ResponseEntity.ok())
+                .body(infoService.openApi(host, request.getLocalPort()));
+    }
+
     @org.springframework.web.bind.annotation.GetMapping(value = "/llms.txt",
             produces = "text/plain;charset=UTF-8")
     public ResponseEntity<String> llmsTxt(HttpServletRequest request) {
