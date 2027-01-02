@@ -1,6 +1,8 @@
 package io.mwone.core.web;
 
 import io.mwone.core.config.SimProperties;
+import io.mwone.core.plugin.ApiErrors;
+import io.mwone.core.plugin.ApiSchemas;
 import io.mwone.core.plugin.BodyView;
 import io.mwone.core.plugin.CurlExampleView;
 import io.mwone.core.plugin.EndpointView;
@@ -82,6 +84,7 @@ public class InfoService {
         root.put("managementApis", allManagementApis(host));
         root.put("managementExamples", managementExamples(host, indexPort));
         root.put("managementNotes", managementNotes(host));
+        root.put("schemas", allSchemas(host));
         root.put("usage", "Prefer these endpoints for local development. For management operations use the JSON "
                 + "management APIs (method, path, headers, request/response examples and error shape are listed in "
                 + "managementApis and /api/openapi.json). Unsupported operations return standard protocol errors; "
@@ -158,9 +161,15 @@ public class InfoService {
         sb.append("Base URL: ").append(base).append('\n');
         sb.append("OpenAPI 3.0: ").append(httpUrl(host, indexPort, "/api/openapi.json")).append('\n');
         sb.append("All management APIs listen on the index port only. Requests and responses use JSON UTF-8. ")
-                .append("Error responses are JSON objects such as {\"error\":\"bad_request\",\"message\":\"...\"} ")
-                .append("with an HTTP 4xx status unless an entry below says otherwise. No authentication is required ")
+                .append("Error responses are JSON objects such as {\"code\":\"bad_request\",\"message\":\"...\"} ")
+                .append("with an HTTP 4xx or 5xx status; code is a machine-readable value such as bad_request, ")
+                .append("not_found or internal_error. The schema is published as components.schemas.ErrorResponse ")
+                .append("in OpenAPI. No authentication is required ")
                 .append("for management APIs.\n\n");
+        sb.append("Every address and example below is generated from the Host, X-Forwarded-Host or Forwarded ")
+                .append("header of the current request (or sim.advertised-host when configured). When you access ")
+                .append("mw-in-one through another host name or IP, reload /llms.txt, /api/manifest or ")
+                .append("/api/openapi.json through that host so the generated URLs match.\n\n");
 
         List<String> withApis = new ArrayList<>();
         for (String id : registry.pluginIds()) {
@@ -438,11 +447,17 @@ public class InfoService {
         info.put("title", "mw-in-one management APIs");
         info.put("version", version());
         info.put("description", "AI/CLI management APIs for the local middleware simulator. HTML pages are for "
-                + "humans only; prefer these JSON APIs. " + NOTICE);
+                + "humans only; prefer these JSON APIs. Management error responses use "
+                + "{\"code\":\"...\",\"message\":\"...\"} with schema components.schemas.ErrorResponse. " + NOTICE);
         root.put("info", info);
 
         List<Map<String, Object>> servers = new ArrayList<>();
-        servers.add(Map.of("url", base));
+        Map<String, Object> server = new LinkedHashMap<>();
+        server.put("url", base);
+        server.put("description", "Generated from the current request Host / X-Forwarded-Host / Forwarded header "
+                + "(or sim.advertised-host when configured). Re-fetch this document through the host or IP you "
+                + "will call to get matching server URLs.");
+        servers.add(server);
         root.put("servers", servers);
 
         List<Map<String, Object>> tags = new ArrayList<>();
@@ -494,13 +509,34 @@ public class InfoService {
                 }
 
                 Map<String, Object> responses = new LinkedHashMap<>();
+                boolean hasErrorResponse = false;
                 for (ResponseView response : api.responses()) {
+                    String status = response.status();
+                    boolean errorStatus = status.startsWith("4") || status.startsWith("5");
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("description", response.description());
-                    if (response.example() != null || response.schema() != null) {
-                        r.put("content", mediaType(response.example(), response.schema()));
+                    Object example = response.example();
+                    Map<String, Object> schema = response.schema();
+                    if (errorStatus) {
+                        hasErrorResponse = true;
+                        if (schema == null) {
+                            schema = ApiSchemas.ref(ApiErrors.COMPONENT_NAME);
+                        }
+                        if (example == null) {
+                            example = ApiErrors.exampleForStatus(status);
+                        }
                     }
-                    responses.put(response.status(), r);
+                    if (example != null || schema != null) {
+                        r.put("content", mediaType(example, schema));
+                    }
+                    responses.put(status, r);
+                }
+                if (!hasErrorResponse) {
+                    Map<String, Object> defaultError = new LinkedHashMap<>();
+                    defaultError.put("description", "Error response (standard error shape)");
+                    defaultError.put("content", mediaType(ApiErrors.exampleForStatus("400"),
+                            ApiSchemas.ref(ApiErrors.COMPONENT_NAME)));
+                    responses.put("default", defaultError);
                 }
                 operation.put("responses", responses);
                 pathItem.put(api.method().toLowerCase(), operation);
@@ -510,8 +546,28 @@ public class InfoService {
             root.put("tags", tags);
         }
         root.put("paths", paths);
+        Map<String, Object> components = new LinkedHashMap<>();
+        components.put("schemas", allSchemas(host));
+        root.put("components", components);
         root.put("security", List.of());
         return root;
+    }
+
+    private Map<String, Object> allSchemas(String host) {
+        Map<String, Object> schemas = new LinkedHashMap<>();
+        schemas.put(ApiErrors.COMPONENT_NAME, ApiErrors.schema());
+        for (String id : registry.pluginIds()) {
+            PluginPresentation presentation = registry.present(id, host);
+            for (Map.Entry<String, Map<String, Object>> entry : presentation.schemas().entrySet()) {
+                Object existing = schemas.get(entry.getKey());
+                if (existing != null && !existing.equals(entry.getValue())) {
+                    throw new IllegalStateException("Conflicting schema component '" + entry.getKey()
+                            + "' while collecting plugin " + id);
+                }
+                schemas.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return schemas;
     }
 
     private static Map<String, Object> mediaType(Object example, Map<String, Object> schema) {

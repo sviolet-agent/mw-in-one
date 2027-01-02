@@ -22,8 +22,17 @@ final class ApolloManagementDocs {
         apis.add(listApi());
         apis.add(getApi());
         apis.add(publishApi());
+        apis.add(resetApi());
         apis.add(deleteApi());
+        apis.add(batchDeleteApi());
         return apis;
+    }
+
+    static Map<String, Map<String, Object>> schemas() {
+        Map<String, Map<String, Object>> schemas = new LinkedHashMap<>();
+        schemas.put("ApolloConfigSummary", summarySchema());
+        schemas.put("ApolloConfigDetail", detailSchema());
+        return schemas;
     }
 
     static List<CurlExampleView> examples() {
@@ -35,7 +44,11 @@ final class ApolloManagementDocs {
                 new CurlExampleView("Read the published config back (summary fields are in GET /configs)",
                         "curl -sS '{{indexUrl}}/api/plugins/apollo-3/configs/demo-app/default/application'"),
                 new CurlExampleView("Delete the config for test isolation",
-                        "curl -sS -X DELETE '{{indexUrl}}/api/plugins/apollo-3/configs/demo-app/default/application'"));
+                        "curl -sS -X DELETE '{{indexUrl}}/api/plugins/apollo-3/configs/demo-app/default/application'"),
+                new CurlExampleView("Delete every config of one app for test isolation",
+                        "curl -sS -X DELETE '{{indexUrl}}/api/plugins/apollo-3/configs?appId=demo-app'"),
+                new CurlExampleView("Reset a config to empty content and notify running long-poll clients",
+                        "curl -sS -X POST '{{indexUrl}}/api/plugins/apollo-3/configs/demo-app/default/application/reset'"));
     }
 
     static List<String> notes() {
@@ -55,13 +68,19 @@ final class ApolloManagementDocs {
         notes.add("releaseKey format: <updatedAt epoch millis>-<first 16 lowercase hex chars of SHA-256(content)>"
                 + "-<releaseId>. releaseId is a process-wide monotonically increasing counter restored from "
                 + "configs.json. Every publish (even with identical content) gets a new releaseId and releaseKey.");
-        notes.add("Long polling: after a successful publish, matching GET /notifications/v2 waiters on Config "
-                + "Service ports are woken immediately with [{\"namespaceName\":...,\"notificationId\":...}]; "
-                + "waiters with no change receive 304 after long-poll-timeout-ms (default 60000). DELETE does not "
-                + "notify waiters. A client that had cached a value sees 404 on its next Config Service read.");
+        notes.add("Long polling: after a successful publish or reset, matching GET /notifications/v2 waiters on "
+                + "Config Service ports are woken immediately with [{\"namespaceName\":...,\"notificationId\":...}]; "
+                + "waiters with no change receive 304 after long-poll-timeout-ms (default 60000). DELETE also wakes "
+                + "matching waiters with a newer notification id (a tombstone id). The Apollo 2.6.0 client treats "
+                + "the following 404 read as a load failure and may keep its previously cached values; if a running "
+                + "client must drop old keys, call the /reset endpoint (publishes empty content and notifies) or "
+                + "publish an empty config before/after deleting.");
         notes.add("Persistence: configs are written to <data-dir>/configs.json when data-dir is non-blank; "
                 + "leaving data-dir blank keeps them in memory only. DELETE is idempotent and returns deleted=false "
-                + "when the exact config does not exist.");
+                + "when the exact config does not exist. Batch DELETE /configs?appId= removes all configs of one "
+                + "app (optionally narrowed by cluster and namespace) and persists once.");
+        notes.add("Reset: POST .../reset always publishes empty content; when the exact config does not exist it "
+                + "creates a new empty config and allocates a new releaseId/releaseKey.");
         return notes;
     }
 
@@ -72,7 +91,8 @@ final class ApolloManagementDocs {
                 .description("Returns summaries sorted by appId, cluster, namespace. Use the detail endpoint to "
                         + "read content. The list is not paginated.")
                 .acceptJson()
-                .response("200", "Config summaries", list(summaryExample), ApiSchemas.array(summarySchema()))
+                .response("200", "Config summaries", list(summaryExample),
+                        ApiSchemas.array(ApiSchemas.ref("ApolloConfigSummary")))
                 .build();
     }
 
@@ -89,9 +109,11 @@ final class ApolloManagementDocs {
                 .pathParam("namespace", "Namespace (application and application.properties are equivalent)",
                         "application")
                 .acceptJson()
-                .response("200", "Config detail", detail, detailSchema())
-                .response("400", "Invalid appId, cluster or namespace token", errorExample("namespace 只能包含字母、数字、点、下划线和中划线: bad$name"))
-                .response("404", "Exact config does not exist", Map.of("error", "配置不存在"))
+                .response("200", "Config detail", detail, ApiSchemas.ref("ApolloConfigDetail"))
+                .response("400", "Invalid appId, cluster or namespace token",
+                        errorExample("bad_request", "namespace 只能包含字母、数字、点、下划线和中划线: bad$name"))
+                .response("404", "Exact config does not exist",
+                        errorExample("not_found", "配置不存在: demo-app/default/application"))
                 .build();
     }
 
@@ -112,11 +134,36 @@ final class ApolloManagementDocs {
                 .pathParam("namespace", "Namespace; suffix selects format unless format is supplied", "application")
                 .jsonHeaders()
                 .requestBody(true, requestExample, publishRequestSchema())
-                .response("200", "Config published; returns the new detail incl. releaseKey", detail, detailSchema())
+                .response("200", "Config published; returns the new detail incl. releaseKey", detail,
+                        ApiSchemas.ref("ApolloConfigDetail"))
                 .response("400", "Invalid input (format, token, namespace or content over 2 MB)",
-                        errorExample("format 只能为 properties、yaml、yml、json、txt 或 xml: toml"))
+                        errorExample("bad_request", "format 只能为 properties、yaml、yml、json、txt 或 xml: toml"))
                 .response("500", "Persistence write failed; the in-memory change is rolled back",
-                        errorExample("Apollo 配置持久化失败: ..."))
+                        errorExample("internal_error", "Apollo 配置持久化失败: ..."))
+                .build();
+    }
+
+    private static ManagementApiView resetApi() {
+        Map<String, Object> detail = emptyDetailExample();
+        return ManagementApiView.builder("resetApolloConfig", "POST",
+                        "/api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}/reset")
+                .summary("Reset one Apollo config to empty content and notify long-polling clients")
+                .description("Publishes empty content (keeping the namespace-derived or existing format), "
+                        + "allocates a new releaseId/releaseKey and immediately wakes matching /notifications/v2 "
+                        + "waiters. When the exact config does not exist, reset creates a new empty config and "
+                        + "allocates a new releaseId/releaseKey. Running Apollo clients then fetch a 200 response with empty configurations, "
+                        + "which clears the keys they had cached. Use DELETE afterwards if the config should also "
+                        + "disappear from the store and persistence file.")
+                .pathParam("appId", "Apollo appId", "demo-app")
+                .pathParam("cluster", "Apollo cluster", "default")
+                .pathParam("namespace", "Namespace to reset", "application")
+                .acceptJson()
+                .response("200", "Config reset to empty content; returns the new detail", detail,
+                        ApiSchemas.ref("ApolloConfigDetail"))
+                .response("400", "Invalid appId, cluster or namespace token",
+                        errorExample("bad_request", "namespace 只能包含字母、数字、点、下划线和中划线: bad$name"))
+                .response("500", "Persistence write failed",
+                        errorExample("internal_error", "Apollo 配置持久化失败: ..."))
                 .build();
     }
 
@@ -130,9 +177,11 @@ final class ApolloManagementDocs {
                         "/api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}")
                 .summary("Delete/reset one Apollo config for test isolation")
                 .description("Deletes the exact config from memory and the persistence file. Idempotent: when no "
-                        + "exact config exists the call still returns 200 with deleted=false. Does not notify "
-                        + "long-poll waiters; the next Config Service read returns 404, and a later publish creates "
-                        + "a fresh releaseKey.")
+                        + "exact config exists the call still returns 200 with deleted=false. Wakes matching "
+                        + "long-poll waiters with a newer tombstone notification id; the next Config Service read "
+                        + "returns 404, and a later publish creates a fresh releaseKey. Note that the Apollo 2.6.0 "
+                        + "client keeps its cached value after a 404 refresh failure; use POST .../reset if running "
+                        + "clients must observe empty content.")
                 .pathParam("appId", "Apollo appId", "demo-app")
                 .pathParam("cluster", "Apollo cluster", "default")
                 .pathParam("namespace", "Namespace to delete", "application")
@@ -145,13 +194,59 @@ final class ApolloManagementDocs {
                                 "namespace", ApiSchemas.string())),
                                 "deleted", "appId", "cluster", "namespace"))
                 .response("400", "Invalid appId, cluster or namespace token",
-                        errorExample("cluster 只能包含字母、数字、点、下划线和中划线，且不超过 128 字符: bad$cluster"))
+                        errorExample("bad_request",
+                                "cluster 只能包含字母、数字、点、下划线和中划线，且不超过 128 字符: bad$cluster"))
+                .response("500", "Persistence write failed; the in-memory deletion is rolled back",
+                        errorExample("internal_error", "Apollo 配置持久化失败: ..."))
                 .build();
     }
 
-    private static Map<String, Object> errorExample(String message) {
+    private static ManagementApiView batchDeleteApi() {
+        Map<String, Object> deleted = new LinkedHashMap<>();
+        deleted.put("deleted", 2);
+        List<Map<String, Object>> configs = new ArrayList<>();
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("appId", "demo-app");
+        first.put("cluster", "default");
+        first.put("namespace", "application");
+        configs.add(first);
+        Map<String, Object> second = new LinkedHashMap<>();
+        second.put("appId", "demo-app");
+        second.put("cluster", "default");
+        second.put("namespace", "application.yaml");
+        configs.add(second);
+        deleted.put("configs", configs);
+        Map<String, Object> configProps = new LinkedHashMap<>();
+        configProps.put("appId", ApiSchemas.string());
+        configProps.put("cluster", ApiSchemas.string());
+        configProps.put("namespace", ApiSchemas.string());
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("deleted", ApiSchemas.integer("number of removed configs"));
+        props.put("configs", ApiSchemas.array(ApiSchemas.object(configProps, "appId", "cluster", "namespace")));
+        return ManagementApiView.builder("deleteApolloConfigsByApp", "DELETE",
+                        "/api/plugins/apollo-3/configs")
+                .summary("Delete every Apollo config of one app for test isolation")
+                .description("Deletes all configs matching appId (required) and optional cluster/namespace "
+                        + "filters from memory and the persistence file in one write. Wakes matching long-poll "
+                        + "waiters with a newer tombstone notification id. Idempotent: returns deleted=0 and an "
+                        + "empty configs array when nothing matches.")
+                .acceptJson()
+                .queryParam("appId", true, "Apollo appId whose configs should be deleted", "demo-app")
+                .queryParam("cluster", false, "Optional cluster filter", "default")
+                .queryParam("namespace", false, "Optional namespace filter (application == application.properties)",
+                        "application")
+                .response("200", "Batch deletion result", deleted, ApiSchemas.object(props, "deleted", "configs"))
+                .response("400", "Missing appId or invalid token",
+                        errorExample("bad_request", "appId is required for batch delete"))
+                .response("500", "Persistence write failed; the in-memory deletions are rolled back",
+                        errorExample("internal_error", "Apollo 配置持久化失败: ..."))
+                .build();
+    }
+
+    private static Map<String, Object> errorExample(String code, String message) {
         Map<String, Object> error = new LinkedHashMap<>();
-        error.put("error", message);
+        error.put("code", code);
+        error.put("message", message);
         return error;
     }
 
@@ -180,6 +275,20 @@ final class ApolloManagementDocs {
         ordered.put("releaseKey", view.get("releaseKey"));
         ordered.put("updatedAt", view.get("updatedAt"));
         ordered.put("size", view.get("size"));
+        return ordered;
+    }
+
+    private static Map<String, Object> emptyDetailExample() {
+        Map<String, Object> ordered = new LinkedHashMap<>();
+        ordered.put("appId", "demo-app");
+        ordered.put("cluster", "default");
+        ordered.put("namespace", "application");
+        ordered.put("format", "properties");
+        ordered.put("formatName", "Properties (key=value)");
+        ordered.put("content", "");
+        ordered.put("releaseKey", "1767250001000-e3b0c44298fc1c14-2");
+        ordered.put("updatedAt", 1767250001000L);
+        ordered.put("size", 0);
         return ordered;
     }
 

@@ -34,6 +34,10 @@ public final class ApiSchemas {
         return Map.of("type", "boolean");
     }
 
+    public static Map<String, Object> bool(String description) {
+        return Map.of("type", "boolean", "description", description);
+    }
+
     public static Map<String, Object> object(Map<String, Object> properties, String... required) {
         Map<String, Object> schema = new java.util.LinkedHashMap<>();
         schema.put("type", "object");
@@ -62,5 +66,10 @@ public final class ApiSchemas {
         Map<String, Object> copy = new java.util.LinkedHashMap<>(schema);
         copy.put("nullable", true);
         return copy;
+    }
+
+    /** Reference to a reusable schema published under OpenAPI {@code components.schemas}. */
+    public static Map<String, Object> ref(String componentName) {
+        return Map.of("$ref", "#/components/schemas/" + componentName);
     }
 }

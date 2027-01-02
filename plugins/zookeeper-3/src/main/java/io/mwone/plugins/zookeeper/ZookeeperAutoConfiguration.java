@@ -18,4 +18,9 @@ public class ZookeeperAutoConfiguration {
     public ZookeeperPlugin zookeeperPlugin(ZookeeperProperties properties) {
         return new ZookeeperPlugin(properties);
     }
+
+    @Bean
+    public ZookeeperAdminController zookeeperAdminController(ZookeeperPlugin plugin) {
+        return new ZookeeperAdminController(plugin);
+    }
 }

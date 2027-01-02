@@ -32,6 +32,12 @@
 - **多端口 ensemble**：所有端口共用同一份数据、会话与 watch 表；客户端可用逗号分隔的 connect-string 连接任一端口，跨端口可见同一份状态。会话可重连到其他端口（按存储的会话口令校验）。
 - **四字命令**：`ruok`/`isro`（`imok`）、`srvr`、`stat`、`mntr`、`conf`、`envi`；其他四字命令返回 not-in-whitelist 文本并关闭连接。
 
+## 管理 API（仅索引端口）
+
+- `GET /api/plugins/zookeeper-3/tree?path=/`：返回 `path` 指向的节点及其整棵子树（嵌套 JSON），字段含 `path`、`data`（UTF-8）、`dataBase64`（精确字节）、`size`、`version`、`cversion`、`aversion`、`ephemeral`、`ephemeralOwner`、`container`、`czxid`、`mzxid`、`pzxid`、`ctime`、`mtime`、`children`（按名称排序）。路径不存在返回 404 `{"code":"not_found","message":"..."}`，非法路径返回 400 `{"code":"bad_request","message":"..."}`。
+- `DELETE /api/plugins/zookeeper-3/tree?path=/`：删除 `path` 指向的子树（子节点先于父节点后序删除并触发对应 watch）；`path=/` 保留根节点、删除其余所有节点；幂等，不存在或不含子节点时返回 `{"path":"...","deleted":0,"paths":[]}`。删除临时节点时会同步从所属会话摘除，避免会话过期时重复删除。
+- 管理 API 统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`，服务未启动返回 503 `service_unavailable`；`/api/manifest` 与 `/api/openapi.json` 暴露接口、示例、`ZookeeperTree` schema 与公共 `ErrorResponse`。所有 ensemble 端口共享同一份数据树，这些索引端口接口作用于同一状态。
+
 ## 明确不做 / 不支持
 
 - `multi` 事务、`multiRead`、`reconfig`、`whoAmI`、`createTTL`（统一返回 `Unimplemented` 错误）。
@@ -51,6 +57,7 @@
   - `curatorCacheReceivesPersistentRecursiveEvents`：`CuratorCache`（基于持久递归 `addWatch`）收到子节点的 `NODE_CREATED`、`NODE_CHANGED`、`NODE_DELETED` 事件。
   - `fourLetterHealthCommandsRespond`：`ruok`/`isro`/`srvr`/`mntr` 返回预期健康检查文本。
 - `ZkStoreTest`（2 个用例）：会话超时后临时节点被删除且不可用原口令重连；有效口令重连保留会话与临时节点。
+- `ZookeeperManagementApiTest`：索引端口嵌套树查询、404/400 统一错误体、子树删除触发 watch、临时节点随树删除、根节点保留、OpenAPI `ZookeeperTree`/`ErrorResponse` 与文档。
 
 本地验证命令：
 

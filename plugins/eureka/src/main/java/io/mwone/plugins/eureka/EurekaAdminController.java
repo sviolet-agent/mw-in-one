@@ -1,16 +1,22 @@
 package io.mwone.plugins.eureka;
 
+import io.mwone.core.plugin.ApiErrors;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Read-only management API for the Eureka instances table on the index server.
+ * Management API for the Eureka instances table and test-isolation operations on the index server.
  */
 @RestController
 @RequestMapping("/api/plugins/eureka")
@@ -47,5 +53,28 @@ public class EurekaAdminController {
             result.add(view);
         }
         return result;
+    }
+
+    @DeleteMapping("/instances/{app}/{instanceId}")
+    public ResponseEntity<?> delete(@PathVariable String app, @PathVariable String instanceId) {
+        if (app == null || app.isBlank() || instanceId == null || instanceId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest("app and instanceId are required"));
+        }
+        String normalizedApp = app.trim().toUpperCase(Locale.ROOT);
+        int code = registry.cancel(normalizedApp, instanceId);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("deleted", code == 200);
+        body.put("app", normalizedApp);
+        body.put("instanceId", instanceId);
+        return ResponseEntity.ok(body);
+    }
+
+    @PostMapping("/reset")
+    public Map<String, Object> reset() {
+        int removed = registry.resetAll();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("reset", true);
+        body.put("removed", removed);
+        return body;
     }
 }

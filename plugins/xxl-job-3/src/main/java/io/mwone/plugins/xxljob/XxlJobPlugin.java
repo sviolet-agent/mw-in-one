@@ -13,22 +13,14 @@ import io.mwone.core.plugin.ResolvedNode;
 import io.mwone.core.plugin.SimPlugin;
 import io.mwone.core.plugin.SnippetView;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * XXL-JOB 3.4.2 admin simulator (manual trigger only, no cron/DB/GLUE).
  */
 public class XxlJobPlugin implements SimPlugin {
 
-    private static final Logger log = LoggerFactory.getLogger(XxlJobPlugin.class);
-
     private final XxlJobRegistry registry;
     private final XxlJobProperties properties;
-    private ScheduledExecutorService sweeper;
 
     public XxlJobPlugin(XxlJobRegistry registry, XxlJobProperties properties) {
         this.registry = registry;
@@ -46,16 +38,20 @@ public class XxlJobPlugin implements SimPlugin {
                         + "trigger records and a management page. No cron, database, GLUE or routing strategies.",
                 List.of(
                         "Executor registry: POST /api/registry (EXECUTOR group, XXL-JOB-ACCESS-TOKEN check), "
-                                + "/api/registryRemove, liveness by lastRegistryTime (default 90s)",
+                                + "/api/registryRemove, liveness by lastRegistryTime (default 90s; expired entries "
+                                + "stay queryable via includeExpired=true and removable on the index port)",
                         "Execution callback: POST /api/callback with batched CallbackRequest list "
                                 + "(handleCode 200 success / 500 fail / 502 timeout)",
                         "Manual trigger: POST /api/xxl-job/trigger sends a 3.4.2 TriggerRequest to the first "
-                                + "alive executor /run and waits for the callback up to waitMs (0..10000, default 3000)",
+                                + "alive executor /run (or to an explicit executorAddress) and waits for the callback "
+                                + "up to waitMs (0..10000, default 3000)",
                         "Trigger records in memory (newest first, bounded by max-records), queryable by list and id, "
                                 + "including late callbacks after a wait timeout",
                         "Management page at /pages/xxl-job-3/index.html; management APIs only on the index port",
-                        "AI/CLI management API: executors, trigger, record list/detail, status filtering and "
-                                + "record cleanup (DELETE /api/xxl-job/records); OpenAPI and curl examples in /llms.txt"),
+                        "AI/CLI management API on the index port: executors (including includeExpired and removal "
+                                + "by address), trigger (jobHandler alias executorHandler, optional jobId and "
+                                + "executorAddress), record list/detail, status filtering and record cleanup; "
+                                + "legacy /api/xxl-job/** prefix kept as an alias of /api/plugins/xxl-job-3/**"),
                 List.of(
                         "Cron/scheduled dispatch, job info/group management, MySQL persistence, execution log storage",
                         "GLUE modes (online source compile), routing strategy variants (first alive executor only), "
@@ -69,7 +65,9 @@ public class XxlJobPlugin implements SimPlugin {
                                 + "management API and pages are served only by the index port",
                         "Access token is a plain shared-string check; an empty token disables the check; HTTP only",
                         "If no callback arrives within waitMs the record becomes TIMEOUT; a later callback still "
-                                + "updates it. waitMs=0 returns immediately (RUNNING if accepted)"),
+                                + "updates it. waitMs=0 returns immediately (RUNNING if accepted)",
+                        "Expired executors are excluded from triggers and the default list but are kept in memory "
+                                + "until removed explicitly or restart"),
                 30);
     }
 
@@ -83,34 +81,6 @@ public class XxlJobPlugin implements SimPlugin {
                 .http("admin", "admin", port, "XXL-JOB Admin (manual trigger)",
                         "/api/registry", "/api/registryRemove", "/api/callback")
                 .build();
-    }
-
-    @Override
-    public void start(PluginRuntime runtime) {
-        long interval = Math.max(500L, Math.min(5000L, registry.timeoutMs() / 2));
-        sweeper = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread thread = new Thread(r, "xxl-job-3-executor-sweeper");
-            thread.setDaemon(true);
-            return thread;
-        });
-        sweeper.scheduleWithFixedDelay(() -> {
-            try {
-                int removed = registry.evictExpired();
-                if (removed > 0) {
-                    log.debug("Executor sweep removed {} expired entr{}", removed, removed == 1 ? "y" : "ies");
-                }
-            } catch (RuntimeException e) {
-                log.warn("Executor sweep failed: {}", e.toString());
-            }
-        }, interval, interval, TimeUnit.MILLISECONDS);
-    }
-
-    @Override
-    public void stop() {
-        if (sweeper != null) {
-            sweeper.shutdownNow();
-            sweeper = null;
-        }
     }
 
     @Override
@@ -136,16 +106,20 @@ public class XxlJobPlugin implements SimPlugin {
                 + "xxl.job.admin.timeout=3\n"
                 + "xxl.job.executor.enabled=true\n"
                 + "xxl.job.executor.appname=my-executor\n"
-                + "xxl.job.executor.ip=127.0.0.1\n"
+                + "# 单机调试可填 127.0.0.1；跨机部署填写本机对调度中心可达的 IP 或直接设置 address\n"
+                + "xxl.job.executor.ip=\n"
+                + "# xxl.job.executor.address=http://192.168.1.100:9999/\n"
                 + "xxl.job.executor.port=9999\n"
                 + "xxl.job.executor.logpath=./logs/xxl-job\n"
                 + "xxl.job.executor.logretentiondays=7";
-        String triggerSnippet = "POST /api/xxl-job/trigger (索引端口)\n"
+        String triggerSnippet = "POST /api/plugins/xxl-job-3/trigger (索引端口；/api/xxl-job/trigger 为兼容别名)\n"
                 + "Content-Type: application/json\n\n"
                 + "{\n"
                 + "  \"appName\": \"my-executor\",\n"
                 + "  \"jobHandler\": \"demoJobHandler\",\n"
                 + "  \"executorParams\": \"hello\",\n"
+                + "  \"jobId\": 123456789,\n"
+                + "  \"executorAddress\": \"http://192.168.1.100:9999/\",\n"
                 + "  \"waitMs\": 3000\n"
                 + "}";
         List<SnippetView> snippets = List.of(
@@ -158,6 +132,7 @@ public class XxlJobPlugin implements SimPlugin {
         List<PageView> pages = List.of(new PageView("XXL-JOB 调度中心", "/pages/xxl-job-3/index.html",
                 "查看已注册执行器、手动触发 JobHandler 并轮询触发记录与回调结果"));
         return new PluginPresentation(List.of(mode), pages, XxlJobManagementDocs.apis(),
-                XxlJobManagementDocs.examples(), XxlJobManagementDocs.notes(base));
+                XxlJobManagementDocs.examples(), XxlJobManagementDocs.notes(base),
+                XxlJobManagementDocs.schemas());
     }
 }

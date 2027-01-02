@@ -48,9 +48,23 @@ public final class XxlJobTriggerService {
      */
     public Map<String, Object> trigger(String appName, String jobHandler, String executorParams,
             Long requestedWaitMs, Integer requestedJobId) {
+        return trigger(appName, jobHandler, executorParams, requestedWaitMs, requestedJobId, null);
+    }
+
+    /**
+     * Triggers one execution and returns the record snapshot after waiting for a callback.
+     * When {@code executorAddress} is non-blank, only the alive executor registered for
+     * {@code appName} at that address is selected.
+     *
+     * @throws IllegalArgumentException when appName or jobHandler is blank
+     */
+    public Map<String, Object> trigger(String appName, String jobHandler, String executorParams,
+            Long requestedWaitMs, Integer requestedJobId, String executorAddress) {
         String app = requireText(appName, "appName");
         String handler = requireText(jobHandler, "jobHandler");
         String params = executorParams == null ? "" : executorParams;
+        String targetAddress = executorAddress == null || executorAddress.isBlank()
+                ? null : executorAddress.trim();
         long waitMs = requestedWaitMs == null ? properties.getWaitMs() : requestedWaitMs;
         waitMs = Math.max(0L, Math.min(MAX_WAIT_MS, waitMs));
         int jobId = requestedJobId != null && requestedJobId > 0
@@ -61,9 +75,14 @@ public final class XxlJobTriggerService {
         long logId = logIds.incrementAndGet();
         XxlJobRecord record = new XxlJobRecord(logId, logId, app, handler, params, jobId, now);
 
-        XxlJobRegistry.ExecutorEntry executor = registry.firstAlive(app);
+        XxlJobRegistry.ExecutorEntry executor = targetAddress == null
+                ? registry.firstAlive(app)
+                : registry.findAlive(app, targetAddress);
         if (executor == null) {
-            record.markNoExecutor("No alive executor registered for appName '" + app + "'");
+            record.markNoExecutor(targetAddress == null
+                    ? "No alive executor registered for appName '" + app + "'"
+                    : "No alive executor registered for appName '" + app + "' at address '"
+                            + targetAddress + "'");
             store.add(record);
             return record.snapshot();
         }

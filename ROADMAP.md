@@ -12,15 +12,17 @@
 
 | 模块 id | 中间件 / 形态 | 状态 | 模块文档 |
 | --- | --- | --- | --- |
-| `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页，索引端口管理 API 支持列表/详情/发布/删除） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
-| `redis-8` | Redis 8.6.10 线（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
-| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册、触发页、回调记录、自动化触发 API、状态过滤与记录清理） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
-| `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、节点、watch、多端口 ensemble 外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
-| `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker、收发/长轮询/位点/心跳、有序消费锁、SQL92 子集过滤、延迟级别；事务/批量明确拒绝） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
+| `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表，实例删除/重置管理 API） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页，索引端口管理 API 支持列表/详情/发布/删除/批量删除/reset 并唤醒长轮询） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `redis-8` | Redis 8.6.10 线（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson，keys 查询与 db/flush 管理 API） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
+| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册、触发页、回调记录、自动化触发 API、executorAddress 指定执行器、过期执行器查看/清理、状态过滤与记录清理，规范前缀 `/api/plugins/xxl-job-3/**`） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
+| `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、节点、watch、多端口 ensemble 外观，tree 查询与子树删除管理 API） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
+| `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker、收发/长轮询/位点/心跳、有序消费锁、SQL92 子集过滤、延迟级别、topics/messages 查询与消息清理管理 API；事务/批量明确拒绝） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
 | `rocketmq-grpc` | RocketMQ 5.x gRPC Proxy v2（5.5.1 服务端线 / `rocketmq-client-java` 5.2.1；路由/分配、NORMAL/DELAY 发送、POP 长轮询接收、ACK/不可见期、Telemetry/心跳；事务/FIFO/SQL/Pull 明确拒绝） | 已完成 | [docs/modules/rocketmq-grpc.md](docs/modules/rocketmq-grpc.md) |
 
 平台骨架（core + app + 索引页 + 清单/OpenAPI + 条件打包 + 启动脚本）：已完成。
+
+管理面统一约定：索引端口管理 API 错误体统一为 `{"code":"bad_request|not_found|internal_error","message":"..."}`；`/api/openapi.json` 提供 `components.schemas`（公共 `ErrorResponse` 与插件结构复用）、动态 `servers[0].url` 与统一错误响应；`/llms.txt` 与 `/api/manifest` 同构暴露管理接口、示例与操作注意事项。
 
 ## 后续计划（方案待定）
 

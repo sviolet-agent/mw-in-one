@@ -2,7 +2,6 @@ package io.mwone.plugins.redis;
 
 import io.mwone.core.autoconfigure.MwCoreAutoConfiguration;
 import io.mwone.core.config.SimProperties;
-import io.mwone.core.plugin.SimPlugin;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -18,7 +17,12 @@ import org.springframework.context.annotation.Bean;
 public class RedisAutoConfiguration {
 
     @Bean
-    public SimPlugin redisPlugin(RedisProperties properties, SimProperties simProperties) {
+    public RedisPlugin redisPlugin(RedisProperties properties, SimProperties simProperties) {
         return new RedisPlugin(properties, simProperties);
+    }
+
+    @Bean
+    public RedisAdminController redisAdminController(RedisPlugin plugin) {
+        return new RedisAdminController(plugin);
     }
 }

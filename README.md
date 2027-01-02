@@ -11,7 +11,7 @@
 | `apollo-3` | Apollo 配置中心（服务端 3.1.0 线；配置读取、长轮询推送、本地 `data/apollo` 持久化、多 Config Service 端口、AI/CLI 管理 API 与管理页） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `eureka` | Eureka 注册中心（REST JSON+XML、注册/续约/查询/增量/下线、默认 2 端口共享注册表） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
 | `redis-8` | Redis 8.6.10 线（默认哨兵 / 单机 / Cluster；RESP2+RESP3；常用数据结构、TTL、Pub/Sub、事务、Lua/Redisson） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
-| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/xxl-job/**` 管理/触发/记录清理接口） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
+| `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/plugins/xxl-job-3/**` 管理/触发/执行器清理接口，保留 `/api/xxl-job/**` 别名） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
 | `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、持久/临时/顺序节点、一次性与持久/递归 watch、多端口 ensemble 地址外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
 | `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker；发送、长轮询消费、有序消费锁、SQL92 子集过滤、延迟级别、位点、心跳/消费者组） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
 | `rocketmq-grpc` | RocketMQ 5.x gRPC Proxy v2（5.5.1 线 / `rocketmq-client-java` 5.2.1；路由/分配、NORMAL+DELAY 发送、POP 长轮询接收、receipt handle/ACK/不可见期、Telemetry 设置握手、心跳） | 已完成 | [docs/modules/rocketmq-grpc.md](docs/modules/rocketmq-grpc.md) |
@@ -32,7 +32,7 @@
 # 运行时依赖校验（官方客户端库只能出现在测试依赖中）
 ./gradlew --no-daemon verifyRuntimeDependencies
 
-# 发行目录/压缩包：jar + 启动脚本 + 外置配置 + 文档; 输出路径: C:\Users\ctf\Desktop\AI-Projects\dsh\mw-in-one\apps\app\build\dist
+# 发行目录/压缩包：jar + 启动脚本 + 外置配置 + 文档 -> apps/app/build/dist
 ./gradlew --no-daemon :app:dist
 ./gradlew --no-daemon :app:distZip
 ```
@@ -65,6 +65,8 @@ sudo sh ./bin/mw-in-one.sh
 - JVM 参数：通过环境变量 `JAVA_OPTS` 覆盖（默认 `-Xms64m -Xmx384m`）；也可用 `MW_JAR` 指定 jar 路径
 - 端口：索引页 `server.port`（默认 1234）；各插件端口见模块文档；支持 `sim.port-offset` 整体偏移（不含索引端口）
 - 固定地址主机：`sim.advertised-host`；留空则按访问时的 Host / `X-Forwarded-Host` / `Forwarded` 动态生成，适配内外网访问
+- 管理 API（仅索引端口）：统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`；`/llms.txt`、`/api/manifest` 与 `/api/openapi.json` 动态暴露管理接口、示例与 `components.schemas`（公共 `ErrorResponse` + 插件结构），OpenAPI `servers[0].url` 按当前请求地址生成
+- 测试隔离管理接口：Redis（keys 查询、db flush）、ZooKeeper（tree 查询/删除）、RocketMQ Remoting（topics/messages 查询与消息清理）、Eureka（实例删除、注册表 reset）、Apollo（批量删除、`reset` 发布空配置并唤醒长轮询）、XXL-JOB（executorAddress 指定执行器、过期执行器查看与按地址清理）
 
 ## 插件机制
 

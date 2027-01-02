@@ -6,8 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
@@ -33,8 +39,11 @@ import org.apache.rocketmq.common.message.MessageExt;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.env.Environment;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * End-to-end regression with the official RocketMQ 5.5.1 classic Remoting client
@@ -49,6 +58,11 @@ class RocketmqClientsTest {
 
     @Autowired
     private RocketmqPlugin plugin;
+
+    @Autowired
+    private Environment environment;
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -399,6 +413,163 @@ class RocketmqClientsTest {
         } finally {
             shutdown(consumer, producer);
         }
+    }
+
+    @Test
+    void managementApiListsAndDeletesMessagesAndClearsConsumerOffsets() throws Exception {
+        String topic = "mw-admin-" + UUID.randomUUID();
+        String group = "mw-admin-group-" + UUID.randomUUID();
+        DefaultMQProducer producer = newProducer();
+        DefaultMQPushConsumer consumer = newConsumer(group);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        BlockingQueue<MessageExt> received = new LinkedBlockingQueue<>();
+        consumer.subscribe(topic, "*");
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            received.addAll(messages);
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
+        ObjectMapper mapper = new ObjectMapper();
+        int indexPort = Integer.parseInt(environment.getProperty("local.server.port"));
+        try {
+            producer.start();
+            consumer.start();
+            Thread.sleep(1200);
+            Message first = message(topic, "TagA", "one");
+            first.setKeys("key-1");
+            first.putUserProperty("foo", "bar");
+            assertEquals(SendStatus.SEND_OK,
+                    producer.send(first, (queues, msg, arg) -> queues.stream()
+                            .filter(q -> q.getQueueId() == 0).findFirst().orElse(queues.get(0)), 0)
+                            .getSendStatus());
+            assertEquals(SendStatus.SEND_OK,
+                    producer.send(message(topic, "TagB", "two"),
+                            (queues, msg, arg) -> queues.stream()
+                                    .filter(q -> q.getQueueId() == 0).findFirst().orElse(queues.get(0)), 0)
+                            .getSendStatus());
+            MessageExt gotOne = received.poll(5, TimeUnit.SECONDS);
+            MessageExt gotTwo = received.poll(5, TimeUnit.SECONDS);
+            assertNotNull(gotOne, "first message was not consumed");
+            assertNotNull(gotTwo, "second message was not consumed");
+            Thread.sleep(500);
+            consumer.shutdown();
+            waitUntil(() -> brokerOffset(group, topic, 0) >= 2, 5000,
+                    "consumer offset was not committed for queue 0");
+
+            JsonNode topics = mapper.readTree(get(indexPort, "/api/plugins/rocketmq-remoting/topics").body());
+            JsonNode topicNode = null;
+            for (JsonNode candidate : topics) {
+                if (topic.equals(candidate.get("topic").asString())) {
+                    topicNode = candidate;
+                }
+            }
+            assertNotNull(topicNode, topics.toString());
+            assertEquals(2, topicNode.get("queueNums").asInt());
+            assertTrue(topicNode.get("messageCount").asInt() >= 2);
+            JsonNode queue0 = topicNode.get("queues").get(0);
+            assertEquals(0, queue0.get("queueId").asInt());
+            assertTrue(queue0.get("messageCount").asInt() >= 2);
+
+            JsonNode messages = mapper.readTree(get(indexPort,
+                    "/api/plugins/rocketmq-remoting/messages?topic=" + topic + "&queueId=0&limit=10").body());
+            assertTrue(messages.size() >= 2, messages.toString());
+            JsonNode storedOne = messages.get(0);
+            assertEquals("one", storedOne.get("body").asString());
+            assertEquals("TagA", storedOne.get("tags").asString());
+            assertEquals("key-1", storedOne.get("keys").asString());
+            assertEquals("bar", storedOne.get("properties").get("foo").asString());
+            assertEquals(Base64.getEncoder().encodeToString("one".getBytes(StandardCharsets.UTF_8)),
+                    storedOne.get("bodyBase64").asString());
+            assertEquals(3, storedOne.get("bodySize").asInt());
+            assertNotNull(storedOne.get("msgId").asString());
+            assertTrue(storedOne.get("bornTimestamp").asLong() > 0);
+            assertTrue(storedOne.get("queueOffset").asLong() >= 0);
+            JsonNode two = messages.get(1);
+            assertEquals("two", two.get("body").asString());
+            assertEquals("TagB", two.get("tags").asString());
+
+            HttpResponse<String> badQueue = get(indexPort,
+                    "/api/plugins/rocketmq-remoting/messages?topic=" + topic + "&queueId=9");
+            assertEquals(400, badQueue.statusCode(), badQueue.body());
+            assertEquals("bad_request", mapper.readTree(badQueue.body()).get("code").asString());
+            HttpResponse<String> missingTopic = get(indexPort,
+                    "/api/plugins/rocketmq-remoting/messages");
+            assertEquals(400, missingTopic.statusCode(), missingTopic.body());
+            assertEquals("bad_request", mapper.readTree(missingTopic.body()).get("code").asString());
+
+            // Delete one queue: messages cleared, offsets reset, topic registration remains
+            HttpResponse<String> deleteQueue = delete(indexPort,
+                    "/api/plugins/rocketmq-remoting/topics/" + topic + "/messages?queueId=0");
+            assertEquals(200, deleteQueue.statusCode(), deleteQueue.body());
+            JsonNode deleteQueueBody = mapper.readTree(deleteQueue.body());
+            assertTrue(deleteQueueBody.get("deleted").asInt() >= 2);
+            assertEquals(0, deleteQueueBody.get("queueId").asInt());
+            assertTrue(deleteQueueBody.get("clearedOffsets").asInt() >= 1);
+            assertEquals(0, mapper.readTree(get(indexPort,
+                    "/api/plugins/rocketmq-remoting/messages?topic=" + topic + "&queueId=0").body()).size());
+            assertEquals(-1L, brokerOffset(group, topic, 0));
+
+            // Delete all queues: clears further messages and offsets; unknown topic is idempotent
+            assertEquals(SendStatus.SEND_OK,
+                    producer.send(message(topic, "TagA", "three"),
+                            (queues, msg, arg) -> queues.stream()
+                                    .filter(q -> q.getQueueId() == 0).findFirst().orElse(queues.get(0)), 0)
+                            .getSendStatus());
+            HttpResponse<String> deleteAll = delete(indexPort,
+                    "/api/plugins/rocketmq-remoting/topics/" + topic + "/messages");
+            assertEquals(200, deleteAll.statusCode(), deleteAll.body());
+            JsonNode deleteAllBody = mapper.readTree(deleteAll.body());
+            assertTrue(deleteAllBody.get("deleted").asInt() >= 1);
+            assertTrue(deleteAllBody.get("queueId").isNull());
+            assertEquals(0, mapper.readTree(get(indexPort,
+                    "/api/plugins/rocketmq-remoting/messages?topic=" + topic).body()).size());
+            assertEquals(-1L, brokerOffset(group, topic, 0));
+            HttpResponse<String> deleteUnknown = delete(indexPort,
+                    "/api/plugins/rocketmq-remoting/topics/unknown-" + UUID.randomUUID() + "/messages");
+            assertEquals(200, deleteUnknown.statusCode(), deleteUnknown.body());
+            assertEquals(0, mapper.readTree(deleteUnknown.body()).get("deleted").asInt());
+            HttpResponse<String> deleteRetry = delete(indexPort,
+                    "/api/plugins/rocketmq-remoting/topics/%25RETRY%25simple-consumer/messages");
+            assertEquals(200, deleteRetry.statusCode(), deleteRetry.body());
+            JsonNode deleteRetryBody = mapper.readTree(deleteRetry.body());
+            assertEquals("%RETRY%simple-consumer", deleteRetryBody.get("topic").asString());
+            assertEquals(0, deleteRetryBody.get("deleted").asInt());
+
+            JsonNode openapi = mapper.readTree(get(indexPort, "/api/openapi.json").body());
+            JsonNode schemas = openapi.get("components").get("schemas");
+            assertNotNull(schemas.get("ErrorResponse"));
+            assertNotNull(schemas.get("RocketmqTopicSummary"));
+            assertNotNull(schemas.get("RocketmqMessageSummary"));
+            JsonNode messagesOp = openapi.get("paths")
+                    .get("/api/plugins/rocketmq-remoting/messages").get("get");
+            assertEquals("#/components/schemas/RocketmqMessageSummary",
+                    messagesOp.get("responses").get("200").get("content").get("application/json")
+                            .get("schema").get("items").get("$ref").asString());
+            assertEquals("#/components/schemas/ErrorResponse",
+                    messagesOp.get("responses").get("400").get("content").get("application/json")
+                            .get("schema").get("$ref").asString());
+            String llms = get(indexPort, "/llms.txt").body();
+            assertTrue(llms.contains("DELETE /api/plugins/rocketmq-remoting/topics/{topic}/messages"));
+            assertTrue(llms.contains("GET /api/plugins/rocketmq-remoting/topics"));
+            assertTrue(llms.contains("%RETRY%<consumerGroup>"), llms);
+            assertTrue(llms.contains("%25RETRY%25simple-consumer/messages"), llms);
+            JsonNode manifest = mapper.readTree(get(indexPort, "/api/manifest").body());
+            assertTrue(manifest.get("managementNotes").get("rocketmq-remoting").toString()
+                    .contains("%RETRY%<consumerGroup>"), manifest.get("managementNotes").toString());
+        } finally {
+            shutdown(consumer, producer);
+        }
+    }
+
+    private HttpResponse<String> get(int port, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5)).GET().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> delete(int port, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5)).DELETE().build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
     private static DefaultMQProducer newProducer() throws Exception {

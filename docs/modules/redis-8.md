@@ -124,6 +124,12 @@ Cluster 槽位固定均分：第 `i` 个节点（从 0 起，共 `n` 个）拥�
 - RESP2 下对应使用数组/扁平键值/bulk 字符串/null bulk 或 null array。
 - `CLUSTER NODES` 文本、`INFO` 文本、`ROLE`、`COMMAND` 等在两种协议下保持文本/数组结构。
 
+## 管理 API（仅索引端口）
+
+- `GET /api/plugins/redis-8/keys?db=&pattern=`：列出指定逻辑库中匹配 glob（默认 `*`）的 key，按 key 排序，返回 `key`（UTF-8）、`keyBase64`（精确字节）、`db`、`type`、`ttlMs`（无过期 `-1`）；已过期 key 不返回。`db` 默认 0；standalone/sentinel 接受 `0..15`，cluster 仅接受 `0`，非法 db 返回 400 `{"code":"bad_request","message":"..."}`。
+- `DELETE /api/plugins/redis-8/db?db=`：传入 `db` 清空该逻辑库，省略 `db` 清空所有逻辑库（FLUSHALL 语义，cluster 也可用）；返回 `{"db":0|"all":false,"all":true|false,"flushed":N}`。会递增 WATCH 版本使事务失败；不会清理 Pub/Sub 订阅或释放阻塞等待者。
+- 管理 API 统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`，服务未启动时返回 503 `service_unavailable`；`/api/manifest` 与 `/api/openapi.json` 暴露接口、示例、`RedisKeyInfo` schema 与公共 `ErrorResponse`。所有节点共享同一引擎，因此无论客户端连接哪个模式/端口，管理 API 看到的是同一份数据。
+
 ## 明确不做 / 不支持
 
 - 磁盘持久化（RDB/AOF）、复制/主从同步、哨兵选主与故障转移、Cluster 总线/迁移/扩缩容/`SETSLOT`/`ADDSLOTS` 等拓扑变更、ACL 管理/RBAC、TLS、密码鉴权（`AUTH` 始终返回未配置密码错误）。
@@ -151,6 +157,7 @@ Cluster 槽位固定均分：第 `i` 个节点（从 0 起，共 `n` 个）拥�
   - **JedisCluster**：跨槽读写、HASH、`{tag}` 同槽 MGET、跨槽命令报错。
   - **Lettuce RedisClusterClient**：跨节点 SET/GET、HGETALL（RESP3 map）、`{tag}` MGET。
   - **Redisson 4.9.0** cluster 配置（`CLUSTER NODES` 拓扑解析）：RBucket/RMap/RLock/RList。
+- `RedisManagementApiTest`：索引端口 keys 查询（pattern/db/TTL/type/Base64）、非法 db 统一错误体、按 db 与全库 flush、OpenAPI `RedisKeyInfo`/`ErrorResponse` 与清单/llms 文档。
 - 测试命令：`./gradlew --no-daemon :redis-8:cleanTest :redis-8:test`（全部自启模拟端，无需外部 Redis）。
 
 ## 客户端配置示例

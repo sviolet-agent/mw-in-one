@@ -36,7 +36,7 @@ public class PortAccessFilter extends OncePerRequestFilter {
         response.setContentType("application/json");
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         String prefixes = owner.httpPathPrefixes().stream().sorted().collect(Collectors.joining(", "));
-        response.getWriter().write("{\"error\":\"not_found\",\"message\":\"Port " + owner.port() + " only serves "
+        response.getWriter().write("{\"code\":\"not_found\",\"message\":\"Port " + owner.port() + " only serves "
                 + owner.pluginId() + " routes (" + prefixes + "). Use the index server for management APIs.\"}");
     }
 

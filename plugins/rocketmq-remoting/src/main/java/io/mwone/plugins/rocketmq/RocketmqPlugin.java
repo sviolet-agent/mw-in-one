@@ -135,10 +135,17 @@ public class RocketmqPlugin implements SimPlugin {
         String summary = "1 个 NameServer 端口 + 1 个 Broker 端口共享同一份内存队列与消费位点；"
                 + "topic 自动创建，支持经典 4.x/5.x Remoting 客户端的发送、长轮询消费、心跳与位点；无持久化/事务/重试/广播。";
         ModeView mode = new ModeView("single", "RocketMQ (Remoting)", summary, endpoints, snippets);
-        return new PluginPresentation(List.of(mode), List.of());
+        return new PluginPresentation(List.of(mode), List.of(), RocketmqManagementDocs.apis(),
+                RocketmqManagementDocs.examples(), RocketmqManagementDocs.notes(),
+                RocketmqManagementDocs.schemas());
     }
 
     RocketmqServer server() {
         return server;
+    }
+
+    RocketmqBroker broker() {
+        RocketmqServer current = server;
+        return current == null ? null : current.broker();
     }
 }

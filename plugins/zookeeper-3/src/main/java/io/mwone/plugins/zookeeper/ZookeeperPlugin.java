@@ -101,6 +101,11 @@ public class ZookeeperPlugin implements SimPlugin {
         this.server = null;
     }
 
+    ZkStore store() {
+        ZookeeperServer zkServer = this.server;
+        return zkServer == null ? null : zkServer.store();
+    }
+
     @Override
     public PluginPresentation present(PresentationContext context) {
         List<ResolvedNode> nodes = context.runtime().nodes().stream()
@@ -127,6 +132,8 @@ public class ZookeeperPlugin implements SimPlugin {
         String summary = nodes.size() + " 个客户端端口共享同一份内存数据树、会话表与 watch 表；"
                 + "会话超时或主动关闭后临时节点消失，无选主/复制。示例地址：" + first;
         ModeView mode = new ModeView("ensemble", "ZooKeeper Server", summary, endpoints, snippets);
-        return new PluginPresentation(List.of(mode), List.of());
+        return new PluginPresentation(List.of(mode), List.of(), ZookeeperManagementDocs.apis(),
+                ZookeeperManagementDocs.examples(), ZookeeperManagementDocs.notes(),
+                ZookeeperManagementDocs.schemas());
     }
 }

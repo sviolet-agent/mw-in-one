@@ -148,6 +148,29 @@ public class EurekaRegistry {
     }
 
     /**
+     * Removes every registered instance for test isolation. Each removed instance is written
+     * to the delta queue as DELETED so delta-pulling clients can drop it.
+     *
+     * @return number of removed instances
+     */
+    public int resetAll() {
+        synchronized (lock) {
+            long now = System.currentTimeMillis();
+            int removed = 0;
+            for (Map.Entry<String, Map<String, EurekaInstance>> appEntry : registry.entrySet()) {
+                for (EurekaInstance instance : appEntry.getValue().values()) {
+                    instance.leaseInfo.evictionTimestamp = now;
+                    recordChangeLocked(instance, "DELETED", now);
+                    removed++;
+                }
+            }
+            registry.clear();
+            log.debug("Registry reset removed {} instance(s)", removed);
+            return removed;
+        }
+    }
+
+    /**
      * Updates an instance status (override semantics). Returns 200, 404 or 400.
      */
     public int statusUpdate(String appName, String id, String newStatusValue, String lastDirtyTimestamp) {

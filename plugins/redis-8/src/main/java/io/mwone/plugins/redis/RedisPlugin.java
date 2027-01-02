@@ -40,6 +40,10 @@ public class RedisPlugin implements SimPlugin {
         this.simProperties = simProperties;
     }
 
+    RedisEngine engine() {
+        return engine;
+    }
+
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor(
@@ -292,6 +296,8 @@ public class RedisPlugin implements SimPlugin {
             }
             default -> throw new IllegalStateException("Unsupported Redis mode: " + mode);
         }
-        return new PluginPresentation(List.of(new ModeView(modeId, modeName, summary, endpoints, snippets)));
+        return new PluginPresentation(List.of(new ModeView(modeId, modeName, summary, endpoints, snippets)),
+                List.of(), RedisManagementDocs.apis(), RedisManagementDocs.examples(),
+                RedisManagementDocs.notes(), RedisManagementDocs.schemas());
     }
 }

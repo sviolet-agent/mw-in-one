@@ -726,6 +726,81 @@ final class ZkStore {
         return count;
     }
 
+    // ------------------------------------------------------------------ management snapshots/flush
+
+    record TreeNode(String path, byte[] data, int size, int version, int cversion, int aversion,
+                    long ephemeralOwner, boolean container, long czxid, long mzxid, long pzxid,
+                    long ctime, long mtime, List<TreeNode> children) {
+    }
+
+    record DeleteResult(int deleted, List<String> paths) {
+    }
+
+    synchronized TreeNode tree(String path) {
+        ZkNode node = nodes.get(path);
+        if (node == null) {
+            return null;
+        }
+        return treeNode(node);
+    }
+
+    private TreeNode treeNode(ZkNode node) {
+        List<String> names = new ArrayList<>(node.children.keySet());
+        names.sort(Comparator.naturalOrder());
+        List<TreeNode> children = new ArrayList<>(names.size());
+        for (String name : names) {
+            children.add(treeNode(node.children.get(name)));
+        }
+        byte[] data = node.data == null ? new byte[0] : node.data.clone();
+        return new TreeNode(node.path, data, data.length, node.version, node.cversion, node.aversion,
+                node.ephemeralOwner, node.container, node.czxid, node.mzxid, node.pzxid,
+                node.ctime, node.mtime, List.copyOf(children));
+    }
+
+    /**
+     * Deletes a node and all descendants (post-order), or all non-root nodes when path is "/".
+     * Watchers are notified and ephemerals are removed from their owning sessions. Idempotent:
+     * returns deleted=0 when the path does not exist. The root node is never deleted.
+     */
+    DeleteResult deleteTree(String path) {
+        List<WatchEvent> events = new ArrayList<>();
+        DeleteResult result;
+        synchronized (this) {
+            Map<String, WatchEvent> eventMap = new LinkedHashMap<>();
+            List<String> deleted = new ArrayList<>();
+            ZkNode node = nodes.get(path);
+            if (node == null) {
+                result = new DeleteResult(0, List.of());
+            } else if ("/".equals(path)) {
+                for (ZkNode child : new ArrayList<>(node.children.values())) {
+                    deleteSubtreeInternal(child.path, eventMap, deleted);
+                }
+                result = new DeleteResult(deleted.size(), List.copyOf(deleted));
+            } else {
+                deleteSubtreeInternal(path, eventMap, deleted);
+                result = new DeleteResult(deleted.size(), List.copyOf(deleted));
+            }
+            events.addAll(eventMap.values());
+        }
+        dispatchEvents(events);
+        return result;
+    }
+
+    private void deleteSubtreeInternal(String path, Map<String, WatchEvent> events, List<String> deleted) {
+        ZkNode node = nodes.get(path);
+        if (node == null) {
+            return;
+        }
+        for (ZkNode child : new ArrayList<>(node.children.values())) {
+            deleteSubtreeInternal(child.path, events, deleted);
+        }
+        if (nodes.get(path) == null) {
+            return;
+        }
+        deleteNodeInternal(path, -1, events);
+        deleted.add(path);
+    }
+
     private static int countDescendants(ZkNode node) {
         int count = 0;
         for (ZkNode child : node.children.values()) {

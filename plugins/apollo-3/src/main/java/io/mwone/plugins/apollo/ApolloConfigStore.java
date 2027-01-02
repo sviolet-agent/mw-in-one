@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -37,6 +38,8 @@ public class ApolloConfigStore {
 
     private final Object monitor = new Object();
     private final Map<String, StoredConfig> configs = new LinkedHashMap<>();
+    // Latest notification id per appId/cluster/namespace, including tombstones left by DELETE.
+    private final Map<String, Long> notificationIds = new HashMap<>();
     private final Set<LongPollWaiter> waiters = new LinkedHashSet<>();
     private final Path dataDir;
     private final Path storageFile;
@@ -104,15 +107,22 @@ public class ApolloConfigStore {
             long previousSequence = sequence;
             String configKey = key(a, c, n);
             StoredConfig previous = configs.get(configKey);
+            Long previousNotificationId = notificationIds.get(configKey);
             long id = ++sequence;
             long now = System.currentTimeMillis();
             String releaseKey = now + "-" + sha256Hex(text).substring(0, 16) + "-" + id;
             stored = new StoredConfig(a, c, n, format, text, releaseKey, id, now);
             configs.put(configKey, stored);
+            notificationIds.put(configKey, id);
             try {
                 persistLocked();
             } catch (RuntimeException e) {
                 sequence = previousSequence;
+                if (previousNotificationId == null) {
+                    notificationIds.remove(configKey);
+                } else {
+                    notificationIds.put(configKey, previousNotificationId);
+                }
                 if (previous == null) {
                     configs.remove(configKey);
                 } else {
@@ -290,7 +300,8 @@ public class ApolloConfigStore {
 
     /**
      * Deletes an exact config (no cluster fallback) from memory and the persistence file.
-     * Deletion is idempotent and does not notify long-poll waiters.
+     * Deletion is idempotent and wakes matching long-poll waiters with a newer notification id
+     * so clients notice immediately instead of waiting for the long-poll timeout.
      *
      * @return the removed config, or {@code null} when it did not exist
      */
@@ -299,8 +310,11 @@ public class ApolloConfigStore {
         String c = requireToken(cluster, "cluster");
         String n = canonicalNamespace(namespace);
         String configKey = key(a, c, n);
+        List<LongPollWaiter> completedWaiters = new ArrayList<>();
+        List<List<ApolloNotification>> completedNotifications = new ArrayList<>();
+        StoredConfig previous;
         synchronized (monitor) {
-            StoredConfig previous = configs.remove(configKey);
+            previous = configs.remove(configKey);
             if (previous == null) {
                 return null;
             }
@@ -310,8 +324,78 @@ public class ApolloConfigStore {
                 configs.put(configKey, previous);
                 throw e;
             }
-            return previous;
+            long notificationId = ++sequence;
+            notificationIds.put(configKey, notificationId);
+            collectWaitersLocked(a, c, n, completedWaiters, completedNotifications);
         }
+        dispatch(completedWaiters, completedNotifications);
+        return previous;
+    }
+
+    /**
+     * Deletes every config matching the filters (appId required; cluster and namespace are
+     * optional). Persists once, bumps one notification id for each removed config and wakes
+     * matching long-poll waiters.
+     */
+    public List<StoredConfig> deleteMatching(String appId, String cluster, String namespace) {
+        String a = requireToken(appId, "appId");
+        String c = cluster == null || cluster.isBlank() ? null : requireToken(cluster, "cluster");
+        String n = namespace == null || namespace.isBlank() ? null : canonicalNamespace(namespace);
+        List<LongPollWaiter> completedWaiters = new ArrayList<>();
+        List<List<ApolloNotification>> completedNotifications = new ArrayList<>();
+        List<StoredConfig> removed = new ArrayList<>();
+        synchronized (monitor) {
+            List<String> keys = new ArrayList<>();
+            for (Map.Entry<String, StoredConfig> entry : configs.entrySet()) {
+                StoredConfig config = entry.getValue();
+                if (!config.appId().equals(a)) {
+                    continue;
+                }
+                if (c != null && !config.cluster().equals(c)) {
+                    continue;
+                }
+                if (n != null && !config.namespace().equals(n)) {
+                    continue;
+                }
+                keys.add(entry.getKey());
+            }
+            if (keys.isEmpty()) {
+                return List.of();
+            }
+            Map<String, StoredConfig> removedByKey = new LinkedHashMap<>();
+            Map<String, Long> previousNotificationIds = new HashMap<>();
+            for (String configKey : keys) {
+                removedByKey.put(configKey, configs.remove(configKey));
+                previousNotificationIds.put(configKey, notificationIds.get(configKey));
+            }
+            try {
+                persistLocked();
+            } catch (RuntimeException e) {
+                configs.putAll(removedByKey);
+                for (String configKey : keys) {
+                    Long previous = previousNotificationIds.get(configKey);
+                    if (previous == null) {
+                        notificationIds.remove(configKey);
+                    } else {
+                        notificationIds.put(configKey, previous);
+                    }
+                }
+                throw e;
+            }
+            long notificationId = ++sequence;
+            for (String configKey : keys) {
+                StoredConfig removedConfig = removedByKey.get(configKey);
+                notificationIds.put(configKey, notificationId);
+                removed.add(removedConfig);
+                collectWaitersLocked(removedConfig.appId(), removedConfig.cluster(), removedConfig.namespace(),
+                        completedWaiters, completedNotifications);
+            }
+        }
+        removed.sort(Comparator.comparing(StoredConfig::appId)
+                .thenComparing(StoredConfig::cluster)
+                .thenComparing(StoredConfig::namespace));
+        dispatch(completedWaiters, completedNotifications);
+        return List.copyOf(removed);
     }
 
     /**
@@ -389,13 +473,16 @@ public class ApolloConfigStore {
     }
 
     private long latestNotificationIdLocked(String appId, String cluster, String canonicalNamespace) {
-        long latest = -1L;
-        StoredConfig exact = configs.get(key(appId, cluster, canonicalNamespace));
+        String exactKey = key(appId, cluster, canonicalNamespace);
+        long latest = notificationIds.getOrDefault(exactKey, -1L);
+        StoredConfig exact = configs.get(exactKey);
         if (exact != null) {
-            latest = exact.releaseId();
+            latest = Math.max(latest, exact.releaseId());
         }
         if (!DEFAULT_CLUSTER.equals(cluster)) {
-            StoredConfig fallback = configs.get(key(appId, DEFAULT_CLUSTER, canonicalNamespace));
+            String fallbackKey = key(appId, DEFAULT_CLUSTER, canonicalNamespace);
+            latest = Math.max(latest, notificationIds.getOrDefault(fallbackKey, -1L));
+            StoredConfig fallback = configs.get(fallbackKey);
             if (fallback != null) {
                 latest = Math.max(latest, fallback.releaseId());
             }

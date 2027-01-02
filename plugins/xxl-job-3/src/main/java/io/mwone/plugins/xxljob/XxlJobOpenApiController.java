@@ -1,6 +1,7 @@
 package io.mwone.plugins.xxljob;
 
 import io.mwone.core.config.SimProperties;
+import io.mwone.core.plugin.ApiErrors;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -9,6 +10,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -24,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 public class XxlJobOpenApiController {
 
     private static final String ACCESS_TOKEN_HEADER = "XXL-JOB-ACCESS-TOKEN";
+    private static final Logger log = LoggerFactory.getLogger(XxlJobOpenApiController.class);
 
     private final XxlJobRegistry registry;
     private final XxlJobRecordStore store;
@@ -59,6 +63,13 @@ public class XxlJobOpenApiController {
         }
         if (!validRegistry(registryBody)) {
             return ResponseEntity.ok(fail("Illegal Argument."));
+        }
+        if (XxlJobRegistry.isLoopbackAddress(registryBody.registryValue())
+                && !registry.contains(registryBody.registryKey(), registryBody.registryValue())) {
+            log.warn("XXL-JOB 执行器注册地址使用回环地址: appName={}, address={}; 仅与调度中心同机可达。"
+                            + "跨机部署请让执行器设置 xxl.job.executor.ip 为本机对调度中心可达的 IP，或直接设置 "
+                            + "xxl.job.executor.address=http://<可达IP>:<端口>/",
+                    registryBody.registryKey(), registryBody.registryValue());
         }
         registry.register(registryBody.registryKey(), registryBody.registryValue());
         return ResponseEntity.ok(success());
@@ -135,12 +146,9 @@ public class XxlJobOpenApiController {
     }
 
     private ResponseEntity<Map<String, Object>> wrongPort(HttpServletRequest request) {
-        Map<String, Object> error = new LinkedHashMap<>();
-        error.put("error", "not_found");
-        error.put("message", "Port " + request.getLocalPort()
+        return ResponseEntity.status(404).body(ApiErrors.notFound("Port " + request.getLocalPort()
                 + " does not serve xxl-job-3 data-plane APIs. Use the admin port "
-                + (properties.getPort() + simProperties.getPortOffset()) + ".");
-        return ResponseEntity.status(404).body(error);
+                + (properties.getPort() + simProperties.getPortOffset()) + "."));
     }
 
     private RegistryBody parseRegistry(String body) {

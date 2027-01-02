@@ -295,6 +295,87 @@ class EurekaSimulatorTest {
         assertTrue(llms.body().contains(expectedZone));
     }
 
+    @Test
+    void managementDeleteResetRecordDeletedDeltaAndUseUnifiedErrors() throws Exception {
+        String app = "ADMIN-DEL-APP";
+        assertEquals(204, post(SERVER_PORT_1, "/eureka/apps/" + app, "application/json",
+                instanceJson("del-1", app, "localhost", "127.0.0.1", 8334, "UP")).statusCode());
+        assertEquals(204, post(SERVER_PORT_2, "/eureka/apps/" + app, "application/json",
+                instanceJson("del-2", app, "localhost", "127.0.0.1", 8335, "UP")).statusCode());
+
+        HttpResponse<String> deleted = delete(indexPort, "/api/plugins/eureka/instances/admin-del-app/del-1");
+        assertEquals(200, deleted.statusCode(), deleted.body());
+        JsonNode deletedBody = mapper.readTree(deleted.body());
+        assertTrue(deletedBody.get("deleted").asBoolean());
+        assertEquals(app, deletedBody.get("app").asString());
+        assertEquals("del-1", deletedBody.get("instanceId").asString());
+        HttpResponse<String> again = delete(indexPort, "/api/plugins/eureka/instances/admin-del-app/del-1");
+        assertEquals(200, again.statusCode());
+        assertFalse(mapper.readTree(again.body()).get("deleted").asBoolean());
+        JsonNode full = mapper.readTree(get(SERVER_PORT_2, "/eureka/apps/", "application/json").body())
+                .get("applications");
+        assertNull(findInstance(full, app, "del-1"));
+        assertNotNull(findInstance(full, app, "del-2"));
+        JsonNode delta = mapper.readTree(get(SERVER_PORT_1, "/eureka/apps/delta", "application/json").body())
+                .get("applications");
+        JsonNode deltaDeleted = findInstance(delta, app, "del-1");
+        assertNotNull(deltaDeleted, delta.toString());
+        assertEquals("DELETED", deltaDeleted.get("actionType").asString());
+
+        // Unified 400 error shape for an empty/invalid path segment via encoded whitespace
+        HttpResponse<String> bad = delete(indexPort, "/api/plugins/eureka/instances/%20/del-1");
+        assertEquals(400, bad.statusCode(), bad.body());
+        JsonNode badBody = mapper.readTree(bad.body());
+        assertEquals("bad_request", badBody.get("code").asString());
+        assertTrue(badBody.get("message").asString().contains("required"));
+
+        // reset removes every instance and records DELETED delta entries
+        HttpResponse<String> reset = post(indexPort, "/api/plugins/eureka/reset", "application/json", "{}");
+        assertEquals(200, reset.statusCode(), reset.body());
+        JsonNode resetBody = mapper.readTree(reset.body());
+        assertTrue(resetBody.get("reset").asBoolean());
+        assertTrue(resetBody.get("removed").asInt() >= 1);
+        assertEquals(0, mapper.readTree(get(indexPort, "/api/plugins/eureka/instances").body()).size());
+        JsonNode deltaAfterReset = mapper.readTree(
+                get(SERVER_PORT_1, "/eureka/apps/delta", "application/json").body()).get("applications");
+        JsonNode resetDeleted = findInstance(deltaAfterReset, app, "del-2");
+        assertNotNull(resetDeleted, deltaAfterReset.toString());
+        assertEquals("DELETED", resetDeleted.get("actionType").asString());
+        HttpResponse<String> resetAgain = post(indexPort, "/api/plugins/eureka/reset", "application/json", "{}");
+        assertEquals(200, resetAgain.statusCode());
+        assertEquals(0, mapper.readTree(resetAgain.body()).get("removed").asInt());
+
+        JsonNode manifest = mapper.readTree(get(indexPort, "/api/manifest").body());
+        boolean deleteApi = false;
+        boolean resetApi = false;
+        for (JsonNode api : manifest.get("managementApis")) {
+            if (!"eureka".equals(api.get("pluginId").asString())) {
+                continue;
+            }
+            if ("DELETE".equals(api.get("method").asString())
+                    && "/api/plugins/eureka/instances/{app}/{instanceId}".equals(api.get("path").asString())) {
+                deleteApi = true;
+            }
+            if ("POST".equals(api.get("method").asString())
+                    && "/api/plugins/eureka/reset".equals(api.get("path").asString())) {
+                resetApi = true;
+            }
+        }
+        assertTrue(deleteApi && resetApi, manifest.get("managementApis").toString());
+        JsonNode openapi = mapper.readTree(get(indexPort, "/api/openapi.json").body());
+        JsonNode schemas = openapi.get("components").get("schemas");
+        assertTrue(schemas.has("ErrorResponse") && schemas.has("EurekaInstance"), schemas.toString());
+        JsonNode deleteOp = openapi.get("paths").get("/api/plugins/eureka/instances/{app}/{instanceId}")
+                .get("delete");
+        JsonNode deleteSchema = deleteOp.get("responses").get("200").get("content")
+                .get("application/json").get("schema");
+        assertEquals("object", deleteSchema.get("type").asString());
+        assertTrue(deleteSchema.get("required").toString().contains("deleted"), deleteSchema.toString());
+        assertEquals("#/components/schemas/ErrorResponse",
+                deleteOp.get("responses").get("default").get("content").get("application/json")
+                        .get("schema").get("$ref").asString());
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private String instanceJson(String instanceId, String app, String hostName, String ipAddr, int port, String status) {

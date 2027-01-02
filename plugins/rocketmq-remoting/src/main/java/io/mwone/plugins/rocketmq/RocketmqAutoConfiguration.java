@@ -19,4 +19,9 @@ public class RocketmqAutoConfiguration {
     public RocketmqPlugin rocketmqPlugin(RocketmqProperties properties, SimProperties simProperties) {
         return new RocketmqPlugin(properties, simProperties);
     }
+
+    @Bean
+    public RocketmqAdminController rocketmqAdminController(RocketmqPlugin plugin) {
+        return new RocketmqAdminController(plugin);
+    }
 }

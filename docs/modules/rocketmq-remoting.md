@@ -63,6 +63,13 @@
 - **发送与消费**：`SEND_MESSAGE`/`SEND_MESSAGE_V2` 单条发送；支持 Push/Pull 客户端的拉取路径；默认消费模型为 CLUSTERING，广播消费与集群消费共用同一份组位点（不区分）。
 - **多端口**：NameServer 与 Broker 各一个 TCP 端口；两个端口由同一插件启动，共享 broker 状态；不模拟多 broker、NameServer 集群或 Broker 主从。
 
+## 管理 API（仅索引端口）
+
+- `GET /api/plugins/rocketmq-remoting/topics`：列出已创建 topic（按名称排序），返回 `topic`、`queueNums`、`messageCount` 以及每队列的 `queues[{queueId,messageCount,pendingDelayed}]`。列表中通常会出现大量 `%RETRY%<consumerGroup>`（官方 push consumer 启动时创建/订阅重试主题所致）及其他内部主题，属正常行为，可同样用管理接口查看或清理。
+- `GET /api/plugins/rocketmq-remoting/messages?topic=&queueId=&limit=`：列出指定 topic 的已存消息（按 queueId/queueOffset 顺序），`queueId` 可选（省略遍历所有队列），`limit` 默认 100、最大 1000，`<=0` 返回 `[]`；未知 topic 返回 `[]`，缺少 topic 或 queueId 越界返回 400。每条含 `topic`、`queueId`、`queueOffset`、`commitLogOffset`、`msgId`、`tags`、`keys`、`properties`、`body`（UTF-8）、`bodyBase64`（精确字节）、`bodySize`、`bornTimestamp`、`storeTimestamp`、`reconsumeTimes`。仍在延迟定时器中的消息不计入列表。
+- `DELETE /api/plugins/rocketmq-remoting/topics/{topic}/messages?queueId=`：清空该 topic（或仅指定队列）的已存消息，将对应队列消息列表清空、offset 归零并递增队列 epoch 使未触发的延迟消息失效、从延迟定时器 pending 计数中移除、以 `PULL_NOT_FOUND` 唤醒对应队列上的长轮询 pull waiter，并删除该 topic/queue 的消费组位点记录。返回 `{"topic":"...","queueId":0|null,"deleted":N,"clearedOffsets":M}`；幂等，未知 topic 返回 `deleted=0`，不删除 topic 注册本身。主题名中的 `%` 在路径里需编码为 `%25`，例如清理 `%RETRY%simple-consumer`：`DELETE /api/plugins/rocketmq-remoting/topics/%25RETRY%25simple-consumer/messages`。
+- 管理 API 统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`，服务未启动返回 503 `service_unavailable`；`/api/manifest` 与 `/api/openapi.json` 暴露接口、示例、`RocketmqTopicSummary`/`RocketmqMessageSummary` schema 与公共 `ErrorResponse`。NameServer 与 Broker 共享同一 broker 状态，因此管理 API 操作对两个端口上的客户端一致生效。
+
 ## 明确不做 / 不支持
 
 - RocketMQ gRPC 协议（`rocketmq-client-java` / 5.x proxy）：由独立模块 `rocketmq-grpc` 提供。
@@ -86,6 +93,7 @@
 - `sql92SubscriptionFiltersMessagesOnBroker`：`MessageSelector.bySql("a between 0 and 3")` 只收到 `a=1/2`，`a=9/5` 被 Broker 过滤；心跳注册的 SQL 订阅参与过滤。
 - `transactionalMessageIsRejectedAndNeverDelivered`：`TransactionMQProducer` 半消息发送得到明确不支持异常，`executeLocalTransaction` 未执行、消息未投递。
 - `delayedMessageIsDeliveredAfterDelayLevel`：`setDelayTimeLevel(1)` 不立即投递，约 1s 后才被消费。
+- `managementApiListsAndDeletesMessagesAndClearsConsumerOffsets`：官方生产者/消费者配合索引端口 topics/messages 查询、按队列/整 topic 清理消息并释放/清除消费位点、统一 400 错误体与 OpenAPI schema。
 - `Sql92FilterTest`：SQL92 子集的比较、BETWEEN、IN、IS NULL、LIKE、布尔组合及非法语法单测。
 
 本地验证命令：

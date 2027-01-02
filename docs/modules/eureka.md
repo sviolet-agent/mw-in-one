@@ -56,6 +56,10 @@
 ### 管理面（仅在索引端口）
 
 - `GET /api/plugins/eureka/instances`：当前实例列表（应用、实例 ID、主机/IP、端口、状态、覆盖状态、metadata、最近续约时间、租约时长等）。
+- `DELETE /api/plugins/eureka/instances/{app}/{instanceId}`：按 `app`（大小写不敏感，与 Eureka 一致）和 `instanceId` 删除实例并写入 `DELETED` 增量记录，便于测试隔离；幂等，实例不存在时返回 200 且 `deleted=false`。URL 路径中的 `instanceId` 会先做 URL 解码。
+- `POST /api/plugins/eureka/reset`：清空全部注册表并向增量队列写入 `DELETED` 记录（应用名使用大写，符合 Eureka 客户端台账语义），使后续客户端拉取能感知下线；返回 `{"reset":true,"removed":N}`。幂等，空注册表时返回 0。
+- 管理 API 统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`；空应用名/实例 ID 返回 400 `bad_request`，服务未启动返回 503 `service_unavailable`。
+- `/llms.txt`、`/api/manifest` 与 `/api/openapi.json` 暴露上述接口与示例；OpenAPI `components.schemas` 含公共 `ErrorResponse` 和 `EurekaInstance`，`servers[0].url` 按请求 Host/转发头动态生成，跨主机访问时无需改文档。
 - 页面：`/pages/eureka/index.html`（只读实例表格，索引页提供入口）。
 
 ## 明确不做
@@ -76,6 +80,7 @@
 ## 已验证
 
 - 官方客户端回归：`EurekaClientE2ETest`（spring-cloud-starter-netflix-eureka-client 5.1.1 / eureka-client 2.0.6：注册、跨端口共享注册表、官方客户端拉取并发现第二个手工注册的实例、context 关闭时自动下线）。
+- 管理 API 回归：`EurekaSimulatorTest`（索引端口实例列表、按 app/instanceId 删除实例并写入 DELETED 增量、`POST /reset` 清空注册表并写 DELETED 记录、统一错误体、OpenAPI `EurekaInstance`/`ErrorResponse` 组件与默认错误响应）。
 - 协议级回归：`EurekaSimulatorTest`（JSON/XML 注册与查询、根包装与字段、续约/脏时间戳、状态覆盖与删除、metadata、取消、404/400、增量 ADDED/MODIFIED/DELETED 与全量 hash 一致、固定租约过期剔除、管理 API 仅在索引端口、`/api/overview` 与 `/llms.txt` 动态 Host）。
 
 ## 配置示例

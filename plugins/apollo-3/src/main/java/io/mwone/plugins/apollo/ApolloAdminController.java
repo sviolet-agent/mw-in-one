@@ -1,5 +1,6 @@
 package io.mwone.plugins.apollo;
 
+import io.mwone.core.plugin.ApiErrors;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,9 +9,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -46,10 +49,11 @@ public class ApolloAdminController {
         try {
             config = store.findExact(appId, cluster, namespace);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest(e.getMessage()));
         }
         if (config == null) {
-            return ResponseEntity.status(404).body(Map.of("error", "配置不存在"));
+            return ResponseEntity.status(404).body(ApiErrors.notFound(
+                    "配置不存在: " + appId + "/" + cluster + "/" + namespace));
         }
         return ResponseEntity.ok(detail(config));
     }
@@ -63,7 +67,24 @@ public class ApolloAdminController {
                     request == null ? null : ConfigFormat.parse(request.format()));
             return ResponseEntity.ok(detail(stored));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.internalServerError().body(ApiErrors.internalError(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/configs/{appId}/{cluster}/{namespace}/reset")
+    public ResponseEntity<?> reset(@PathVariable String appId, @PathVariable String cluster,
+            @PathVariable String namespace) {
+        try {
+            ApolloConfigStore.StoredConfig existing = store.findExact(appId, cluster, namespace);
+            ApolloConfigStore.StoredConfig stored = store.publish(appId, cluster, namespace, "",
+                    existing == null ? null : existing.format());
+            return ResponseEntity.ok(detail(stored));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.internalServerError().body(ApiErrors.internalError(e.getMessage()));
         }
     }
 
@@ -79,7 +100,37 @@ public class ApolloAdminController {
             body.put("namespace", removed != null ? removed.namespace() : namespace);
             return ResponseEntity.ok(body);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.internalServerError().body(ApiErrors.internalError(e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/configs")
+    public ResponseEntity<?> deleteAll(@RequestParam(value = "appId", required = false) String appId,
+            @RequestParam(value = "cluster", required = false) String cluster,
+            @RequestParam(value = "namespace", required = false) String namespace) {
+        if (appId == null || appId.isBlank()) {
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest("appId is required for batch delete"));
+        }
+        try {
+            List<ApolloConfigStore.StoredConfig> removed = store.deleteMatching(appId, cluster, namespace);
+            List<Map<String, Object>> configs = new ArrayList<>();
+            for (ApolloConfigStore.StoredConfig config : removed) {
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("appId", config.appId());
+                entry.put("cluster", config.cluster());
+                entry.put("namespace", config.namespace());
+                configs.add(entry);
+            }
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("deleted", removed.size());
+            body.put("configs", configs);
+            return ResponseEntity.ok(body);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiErrors.badRequest(e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.internalServerError().body(ApiErrors.internalError(e.getMessage()));
         }
     }
 

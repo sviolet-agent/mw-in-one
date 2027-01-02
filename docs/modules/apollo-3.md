@@ -44,13 +44,15 @@
 
 - 页面：`/pages/apollo-3/index.html`（索引页提供入口）。
 - `GET /api/plugins/apollo-3/configs`：配置摘要列表（按 appId/cluster/namespace 排序），字段为 `appId`、`cluster`、`namespace`、`format`、`formatName`、`size`、`releaseKey`、`updatedAt`；**不返回 `content`**，读取正文走详情接口。
-- `GET /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：精确读取（不回退 `default` 集群）配置详情，含 `content` 与发布元数据；不存在返回 404 `{"error":"配置不存在"}`，非法 token 返回 400。
+- `GET /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：精确读取（不回退 `default` 集群）配置详情，含 `content` 与发布元数据；不存在返回 404 `{"code":"not_found","message":"配置不存在"}`，非法 token/参数返回 400 `{"code":"bad_request","message":"..."}`。
 - `PUT /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：保存并发布（新建或覆盖）。body 为 `{"content":"...","format":"..."}`；`content` 省略/null 按空字符串处理，可选 `format` 为 `properties|yaml|yml|json|txt|xml`，省略时按 namespace 后缀判定。返回新 releaseKey；发布后立即唤醒匹配的长轮询。
-- `DELETE /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：从内存与持久化文件删除精确配置，便于测试隔离。幂等：不存在时仍返回 200，`{"deleted":false,...}`；删除不唤醒长轮询等待者，之后数据面读取返回 404，再发布会产生新的 releaseId/releaseKey。
+- `DELETE /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：从内存与持久化文件删除精确配置，便于测试隔离。幂等：不存在时仍返回 200，`{"deleted":false,...}`；删除会递增通知序号并立即唤醒匹配的长轮询等待者，之后数据面读取返回 404，再发布会产生新的 releaseId/releaseKey。
+- `DELETE /api/plugins/apollo-3/configs?appId=...&cluster=...&namespace=...`：批量删除，`appId` 必填，`cluster`/`namespace` 可选（省略表示该 app 下所有集群/命名空间）；只写盘一次、对每个被删配置各推进一次通知并唤醒匹配等待者。返回 `{"deleted":<条数>,"configs":[{appId,cluster,namespace}...]}`，无匹配时 `deleted=0, configs=[]` 且仍返回 200。
+- `POST /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}/reset`：重置配置并唤醒客户端。将目标配置发布为空内容（`content=""`，不影响 `format`）并递增 releaseKey，匹配的长轮询立即返回新 notificationId；这是让运行中的 Apollo 客户端清空缓存值的推荐测试隔离动作（官方 2.6.0 客户端收到配置 404 时保留旧缓存，单纯 DELETE 只能唤醒等待者但不会清空客户端已有值）。幂等；不存在时会新建一条空配置并分配新的 releaseId/releaseKey。管理文档中的 200 示例即 `content=""`、`size=0`。
 - 格式判定：无后缀或 `.properties` 结尾为 properties；`.yaml`/`.yml`/`.json`/`.txt`/`.xml` 为原文文件命名空间；其他后缀按 properties 处理。namespace 尾部的 `.properties` 会被归一化（`application` 与 `application.properties` 指向同一配置）。
 - properties 解析：`#`/`!` 开头为注释；首个未转义的 `=`、`:` 或空白分隔 key/value；行尾 `\` 续行；支持 `\t`/`\n`/`\r`/`\f`/`\uXXXX` 转义；重复 key 后值覆盖前值。文件命名空间不校验语法，数据面按 `configurations.content` 原文返回。
 - releaseKey：`<updatedAt epoch 毫秒>-<content 的 SHA-256 前 16 位小写十六进制>-<releaseId>`；releaseId 为进程内全局递增序号（从持久化文件恢复）。相同内容再次发布也会产生新 releaseKey。
-- 长轮询通知：发布成功后，匹配的 `GET /notifications/v2` 等待请求立即收到 `[{"namespaceName","notificationId"}]`；无变化到超时返回 304（默认 60s）。`DELETE` 不产生通知。
+- 长轮询通知：发布成功后，匹配的 `GET /notifications/v2` 等待请求立即收到 `[{"namespaceName","notificationId"}]`；无变化到超时返回 304（默认 60s）。删除单个/批量配置也会推进通知并唤醒等待者；等待者重新拉取会得到 404，客户端是否清空本地缓存取决于客户端实现（Apollo Java 2.6.0 会保留旧值，因此清空客户端值应使用 `PUT` 空内容或 `POST .../reset`）。
 - 命名空间字符限制：`appId`/`cluster`/`namespace` 均匹配 `[A-Za-z0-9._-]+`，长度 ≤ 128；内容 ≤ 2MB。
 - AI/CLI 文档：`/llms.txt` 顶部给出 `indexUrl` 与统一“管理 API（Management APIs for AI/CLI）”章节，包含每个接口的方法、路径、请求头、请求/响应 JSON 示例与错误示例，以及 3 条可复制的 curl；`/api/manifest` 提供同构的 `managementApis`、`managementExamples`、`managementNotes`，`/api/openapi.json` 提供 OpenAPI 3.0.3 文档。HTML 页面仅面向人类使用。
 
@@ -74,12 +76,18 @@
 - 文件命名空间不做语法校验，原文保存与返回。
 - 长轮询默认 60s，必须小于 Apollo 客户端 90s 的读超时，否则客户端会周期性超时重试。
 - 未实现增量同步：响应不带 `configSyncType`，客户端按全量同步处理。
+- 删除配置后通知已被唤醒，但官方 Java 客户端拉取配置收到 404 时仍保留本地旧缓存；测试中若希望客户端真正读到空值，请调用 `POST .../reset`（发布空内容并唤醒）或 `PUT` 空内容，而不是只依赖 `DELETE`。
+
+## 管理 API 错误与 OpenAPI
+
+- 管理 API 统一错误体为 `{"code":"bad_request|not_found|internal_error","message":"..."}`。`DELETE`/`POST reset` 的写盘失败返回 500 `internal_error`，参数或 token 非法返回 400 `bad_request`，不存在的精确配置读取返回 404 `not_found`。
+- `/api/openapi.json` 的 `components.schemas` 包含公共 `ErrorResponse` 以及 Apollo 的 `ApolloConfigSummary`、`ApolloConfigDetail`（trigger/request 等结构同理在各自插件文档中复用），各 operation 的 400/404/500 响应引用这些 schema 并提供示例；`servers[0].url` 按当前请求 Host/转发头动态生成。
 
 ## 已验证
 
 - 官方客户端回归：`ApolloClientE2ETest`（apollo-client 2.6.0：meta 发现 → properties 读取 → 长轮询推送刷新 → YAML `ConfigFile` 内容及更新）。
 - Spring Boot 启动链路回归：`ApolloSpringBootstrapE2ETest`（Spring Boot 4.2.1 + `apollo-client` 2.6.0：`app.id`、`apollo.meta`、`apollo.bootstrap.enabled/eagerLoad/namespaces` 写在 Spring 配置中，启动 Bean 内调用 `ConfigService.getConfig("application")` 能拿到远程配置且 `ConfigSourceType != NONE`）。
-- 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源、管理 API 列表摘要/可选 format/幂等删除、`managementApis`/OpenAPI/`llms.txt` curl 示例）。
+- 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、DELETE/reset 唤醒长轮询、批量删除、统一错误体、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源、OpenAPI `components.schemas`/错误响应/动态 servers、`managementApis`/`llms.txt` curl 示例）。
 - 持久化回归：`ApolloConfigStorePersistenceTest`（发布后重启加载、releaseKey/releaseId/updatedAt 保持、YAML 命名空间、重启后序号递增、空 `data-dir` 纯内存）。
 
 ## 配置示例

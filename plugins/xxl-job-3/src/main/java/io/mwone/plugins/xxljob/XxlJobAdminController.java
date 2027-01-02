@@ -1,5 +1,8 @@
 package io.mwone.plugins.xxljob;
 
+import io.mwone.core.plugin.ApiErrors;
+import jakarta.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.UriUtils;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,7 +27,7 @@ import tools.jackson.databind.ObjectMapper;
  * admin data port.
  */
 @RestController
-@RequestMapping("/api/xxl-job")
+@RequestMapping({"/api/plugins/xxl-job-3", "/api/xxl-job"})
 public class XxlJobAdminController {
 
     private final XxlJobRegistry registry;
@@ -63,8 +67,10 @@ public class XxlJobAdminController {
         }
         Long waitMs = longField(root, "waitMs");
         Integer jobId = intField(root, "jobId");
+        String executorAddress = textField(root, "executorAddress");
         try {
-            Map<String, Object> record = triggerService.trigger(appName, jobHandler, executorParams, waitMs, jobId);
+            Map<String, Object> record = triggerService.trigger(appName, jobHandler, executorParams, waitMs, jobId,
+                    executorAddress);
             return ResponseEntity.ok(record);
         } catch (IllegalArgumentException e) {
             return badRequest(e.getMessage());
@@ -102,23 +108,21 @@ public class XxlJobAdminController {
     public ResponseEntity<?> record(@PathVariable long id) {
         XxlJobRecord record = store.find(id);
         if (record == null) {
-            Map<String, Object> error = new LinkedHashMap<>();
-            error.put("error", "not_found");
-            error.put("message", "Trigger record not found: " + id);
-            return ResponseEntity.status(404).body(error);
+            return ResponseEntity.status(404).body(ApiErrors.notFound("Trigger record not found: " + id));
         }
         return ResponseEntity.ok(record.snapshot());
     }
 
     @GetMapping("/executors")
-    public List<Map<String, Object>> executors() {
+    public List<Map<String, Object>> executors(
+            @RequestParam(value = "includeExpired", defaultValue = "false") boolean includeExpired) {
         long now = System.currentTimeMillis();
         List<Map<String, Object>> result = new ArrayList<>();
-        for (XxlJobRegistry.ExecutorEntry entry : registry.aliveExecutors()) {
+        for (XxlJobRegistry.ExecutorEntry entry : registry.executors(includeExpired)) {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("appName", entry.appName());
             view.put("address", entry.address());
-            view.put("alive", true);
+            view.put("alive", registry.isAlive(entry));
             view.put("registeredAt", entry.registeredAt());
             view.put("lastRegistryTime", entry.lastRegistryTime());
             view.put("ageMs", Math.max(0L, now - entry.lastRegistryTime()));
@@ -127,11 +131,44 @@ public class XxlJobAdminController {
         return result;
     }
 
+    @DeleteMapping({"/executors", "/executors/**"})
+    public ResponseEntity<?> deleteExecutor(HttpServletRequest request,
+            @RequestParam(value = "appName", required = false) String appName,
+            @RequestParam(value = "address", required = false) String addressParam) {
+        String address;
+        if (addressParam != null && !addressParam.isBlank()) {
+            address = addressParam.trim();
+        } else {
+            String path = request.getRequestURI();
+            String marker = "/executors/";
+            int index = path.indexOf(marker);
+            if (index < 0) {
+                return badRequest("executor address is required in the path or address query parameter");
+            }
+            String rawAddress = path.substring(index + marker.length());
+            try {
+                address = UriUtils.decode(rawAddress, StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                return badRequest("invalid executor address encoding: " + e.getMessage());
+            }
+        }
+        if (address.isBlank()) {
+            return badRequest("executor address is required in the path or address query parameter");
+        }
+        String app = appName == null || appName.isBlank() ? null : appName.trim();
+        String normalizedAddress = XxlJobRegistry.normalizeAddress(address);
+        int removed = registry.removeByAddress(normalizedAddress, app);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("deleted", removed);
+        body.put("address", normalizedAddress);
+        if (app != null) {
+            body.put("appName", app);
+        }
+        return ResponseEntity.ok(body);
+    }
+
     private static ResponseEntity<Map<String, Object>> badRequest(String message) {
-        Map<String, Object> error = new LinkedHashMap<>();
-        error.put("error", "bad_request");
-        error.put("message", message);
-        return ResponseEntity.badRequest().body(error);
+        return ResponseEntity.badRequest().body(ApiErrors.badRequest(message));
     }
 
     private static String normalizeStatus(String status) {

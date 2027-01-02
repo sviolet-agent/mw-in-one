@@ -47,7 +47,9 @@ public class EurekaPlugin implements SimPlugin {
                         "Queries: full registry, delta queue, per-application, per-instance, /instances/{id}, /vips and /svips",
                         "JSON (EurekaJacksonCodec layout) and XML (XStream layout) responses; JSON and XML registration bodies",
                         "Delta queue with ADDED/MODIFIED/DELETED and client-compatible reconcile hashcode",
-                        "Fixed-duration lease expiry (default 90s); multiple ports share one in-memory registry"),
+                        "Fixed-duration lease expiry (default 90s); multiple ports share one in-memory registry",
+                        "AI/CLI management API on the index port: list instances, delete one instance and reset "
+                                + "the whole registry"),
                 List.of(
                         "Self-preservation, peer replication, multi-region/AZ, ASG/DNS metadata, remote regions",
                         "Eureka dashboard, compact/mini payload variants (X-Eureka-Accept is ignored), authentication/TLS",
@@ -137,6 +139,6 @@ public class EurekaPlugin implements SimPlugin {
         List<PageView> pages = List.of(new PageView("Eureka 实例列表", "/pages/eureka/index.html",
                 "查看当前注册的实例、状态与最近续约时间"));
         return new PluginPresentation(List.of(mode), pages, EurekaManagementDocs.apis(),
-                EurekaManagementDocs.examples(), EurekaManagementDocs.notes());
+                EurekaManagementDocs.examples(), EurekaManagementDocs.notes(), EurekaManagementDocs.schemas());
     }
 }

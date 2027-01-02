@@ -6,6 +6,8 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -191,6 +193,8 @@ final class RocketmqBroker {
         message.storeHost = hostBytes(localAddress(connection), properties.getBrokerPort());
         message.reconsumeTimes = reconsumeTimes;
         message.properties = props;
+        message.msgId = msgId;
+        message.epoch = tq.epochs.get(queueId);
 
         Map<String, String> responseExt = new LinkedHashMap<>();
         responseExt.put("msgId", msgId);
@@ -273,6 +277,11 @@ final class RocketmqBroker {
         synchronized (lock) {
             TopicQueues tq = ensureTopicLocked(topic);
             List<StoredMessage> queue = tq.queues.get(queueId);
+            if (message.epoch != tq.epochs.get(queueId)) {
+                // The queue was cleared after this delayed message was scheduled; clearQueue already
+                // reset the pending counter for this queue.
+                return;
+            }
             int maxPerQueue = Math.max(1, properties.getMaxMessagesPerQueue());
             if (queue.size() >= maxPerQueue) {
                 timer.schedule(() -> deliverDelayed(queueKey, topic, queueId, message),
@@ -804,6 +813,162 @@ final class RocketmqBroker {
 
     // ------------------------------------------------------------------ topics/helpers
 
+    record QueueSummary(int queueId, int messageCount, int pendingDelayed) {
+    }
+
+    record TopicSummary(String topic, int queueNums, int messageCount, List<QueueSummary> queues) {
+    }
+
+    record MessageSummary(String topic, int queueId, long queueOffset, long commitLogOffset, String msgId,
+                          String tags, String keys, Map<String, String> properties, long bornTimestamp,
+                          long storeTimestamp, int reconsumeTimes, int bodySize, String body, String bodyBase64) {
+    }
+
+    record DeleteMessagesResult(String topic, Integer queueId, int deleted, int clearedOffsets) {
+    }
+
+    synchronized List<TopicSummary> listTopics() {
+        List<String> names = new ArrayList<>(topics.keySet());
+        names.sort(Comparator.naturalOrder());
+        List<TopicSummary> result = new ArrayList<>();
+        for (String topic : names) {
+            TopicQueues tq = topics.get(topic);
+            int total = 0;
+            List<QueueSummary> queues = new ArrayList<>();
+            for (int i = 0; i < tq.queues.size(); i++) {
+                int count = tq.queues.get(i).size();
+                total += count;
+                queues.add(new QueueSummary(i, count,
+                        pendingByQueue.getOrDefault(queueKey(topic, i), 0)));
+            }
+            result.add(new TopicSummary(topic, tq.queues.size(), total, List.copyOf(queues)));
+        }
+        return result;
+    }
+
+    synchronized List<MessageSummary> listMessages(String topic, Integer queueId, int limit) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("topic is required");
+        }
+        int queueNums = propertiesQueueNums();
+        if (queueId != null && (queueId < 0 || queueId >= queueNums)) {
+            throw new IllegalArgumentException("queueId " + queueId + " is out of range [0, " + (queueNums - 1) + "]");
+        }
+        if (limit <= 0) {
+            return List.of();
+        }
+        int max = Math.min(limit, 1000);
+        TopicQueues tq = topics.get(topic.trim());
+        if (tq == null) {
+            return List.of();
+        }
+        List<MessageSummary> result = new ArrayList<>();
+        int firstQueue = queueId == null ? 0 : queueId;
+        int lastQueue = queueId == null ? tq.queues.size() - 1 : queueId;
+        for (int q = firstQueue; q <= lastQueue && result.size() < max; q++) {
+            List<StoredMessage> queue = tq.queues.get(q);
+            for (StoredMessage message : queue) {
+                if (result.size() >= max) {
+                    break;
+                }
+                result.add(toSummary(message));
+            }
+        }
+        return result;
+    }
+
+    private static MessageSummary toSummary(StoredMessage message) {
+        byte[] body = message.body == null ? new byte[0] : message.body;
+        Map<String, String> properties = decodeProperties(message.properties);
+        String tags = properties.get("TAGS");
+        String keys = properties.get("KEYS");
+        return new MessageSummary(message.topic, message.queueId, message.queueOffset,
+                message.commitLogOffset, message.msgId, tags, keys, properties,
+                message.bornTimestamp, message.storeTimestamp, message.reconsumeTimes,
+                body.length, new String(body, StandardCharsets.UTF_8),
+                Base64.getEncoder().encodeToString(body));
+    }
+
+    private static Map<String, String> decodeProperties(String raw) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (raw == null || raw.isEmpty()) {
+            return result;
+        }
+        for (String entry : raw.split(String.valueOf(PROPERTY_SEPARATOR))) {
+            int idx = entry.indexOf(NAME_VALUE_SEPARATOR);
+            if (idx > 0) {
+                result.put(entry.substring(0, idx), entry.substring(idx + 1));
+            }
+        }
+        return result;
+    }
+
+    DeleteMessagesResult deleteMessages(String topic, Integer queueId) {
+        if (topic == null || topic.isBlank()) {
+            throw new IllegalArgumentException("topic is required");
+        }
+        String normalizedTopic = topic.trim();
+        int queueNums = propertiesQueueNums();
+        if (queueId != null && (queueId < 0 || queueId >= queueNums)) {
+            throw new IllegalArgumentException("queueId " + queueId + " is out of range [0, " + (queueNums - 1) + "]");
+        }
+        List<Outbound> outbound = new ArrayList<>();
+        DeleteMessagesResult result;
+        synchronized (lock) {
+            TopicQueues tq = topics.get(normalizedTopic);
+            if (tq == null) {
+                result = new DeleteMessagesResult(normalizedTopic, queueId, 0, 0);
+            } else {
+                int deleted = 0;
+                int firstQueue = queueId == null ? 0 : queueId;
+                int lastQueue = queueId == null ? tq.queues.size() - 1 : queueId;
+                for (int q = firstQueue; q <= lastQueue; q++) {
+                    List<StoredMessage> queue = tq.queues.get(q);
+                    deleted += queue.size();
+                    queue.clear();
+                    tq.epochs.set(q, tq.epochs.get(q) + 1);
+                    String qKey = queueKey(normalizedTopic, q);
+                    pendingByQueue.remove(qKey);
+                    List<PullWaiter> waiters = pullWaiters.remove(qKey);
+                    if (waiters != null) {
+                        for (PullWaiter waiter : waiters) {
+                            if (waiter.done) {
+                                continue;
+                            }
+                            waiter.done = true;
+                            if (waiter.timeoutFuture != null) {
+                                waiter.timeoutFuture.cancel(false);
+                            }
+                            outbound.add(new Outbound(waiter.connection, waiter.opaque, waiter.version,
+                                    RemotingCodec.Response.error(RemotingCodec.RESPONSE_PULL_NOT_FOUND,
+                                            "messages cleared by management API", pullExt(0, 0, 0))));
+                        }
+                    }
+                }
+                int clearedOffsets = 0;
+                for (Map<String, Long> offsets : consumerOffsets.values()) {
+                    if (queueId == null) {
+                        java.util.Iterator<Map.Entry<String, Long>> iterator = offsets.entrySet().iterator();
+                        while (iterator.hasNext()) {
+                            if (iterator.next().getKey().startsWith(normalizedTopic + "@")) {
+                                iterator.remove();
+                                clearedOffsets++;
+                            }
+                        }
+                    } else if (offsets.remove(normalizedTopic + "@" + queueId) != null) {
+                        clearedOffsets++;
+                    }
+                }
+                consumerOffsets.entrySet().removeIf(entry -> entry.getValue().isEmpty());
+                result = new DeleteMessagesResult(normalizedTopic, queueId, deleted, clearedOffsets);
+            }
+        }
+        for (Outbound o : outbound) {
+            o.send();
+        }
+        return result;
+    }
+
     private TopicQueues ensureTopicLocked(String topic) {
         return topics.computeIfAbsent(topic, k -> new TopicQueues(propertiesQueueNums()));
     }
@@ -864,10 +1029,12 @@ final class RocketmqBroker {
 
     private static final class TopicQueues {
         final List<List<StoredMessage>> queues = new ArrayList<>();
+        final List<Long> epochs = new ArrayList<>();
 
         TopicQueues(int count) {
             for (int i = 0; i < count; i++) {
                 queues.add(new ArrayList<>());
+                epochs.add(0L);
             }
         }
     }
@@ -886,6 +1053,8 @@ final class RocketmqBroker {
         String properties;
         long queueOffset;
         long commitLogOffset;
+        String msgId;
+        long epoch;
 
         byte[] encode() {
             byte[] topicBytes = topic.getBytes(StandardCharsets.UTF_8);

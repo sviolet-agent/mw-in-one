@@ -132,6 +132,104 @@ class XxlJobSimulatorTest {
             stillThere = findExecutor(mapper.readTree(get(indexPort, "/api/xxl-job/executors").body()), app);
         }
         assertEquals(null, stillThere, "stale executor must be excluded after executor-timeout-seconds");
+
+        // Expired entries are retained for inspection/cleanup, and can be deleted via the index port
+        JsonNode all = mapper.readTree(
+                get(indexPort, "/api/plugins/xxl-job-3/executors?includeExpired=true").body());
+        JsonNode expired = findExecutor(all, app);
+        assertNotNull(expired, all.toString());
+        assertFalse(expired.get("alive").asBoolean());
+        HttpResponse<String> removedExpired = delete(indexPort,
+                "/api/plugins/xxl-job-3/executors/127.0.0.1:19999");
+        assertEquals(200, removedExpired.statusCode(), removedExpired.body());
+        assertEquals(1, mapper.readTree(removedExpired.body()).get("deleted").asInt());
+        assertEquals(null, findExecutor(mapper.readTree(
+                get(indexPort, "/api/plugins/xxl-job-3/executors?includeExpired=true").body()), app));
+    }
+
+    @Test
+    void triggerSupportsExecutorAddressAliasAndExecutorCleanup() throws Exception {
+        String app = uniqueApp("addr");
+        try (FakeExecutor first = new FakeExecutor(); FakeExecutor second = new FakeExecutor()) {
+            String firstAddress = first.address();
+            String secondAddress = second.address();
+            assertEquals(200, codeOf(post(ADMIN_PORT, "/api/registry", TOKEN,
+                    registryBody("EXECUTOR", app, firstAddress))));
+            Thread.sleep(15);
+            assertEquals(200, codeOf(post(ADMIN_PORT, "/api/registry", TOKEN,
+                    registryBody("EXECUTOR", app, secondAddress))));
+
+            // Without executorAddress the earliest registered alive executor is selected
+            HttpResponse<String> defaultResponse = post(indexPort, "/api/plugins/xxl-job-3/trigger", null,
+                    "{\"appName\":\"" + app + "\",\"jobHandler\":\"demoHandler\",\"waitMs\":0}");
+            assertEquals(200, defaultResponse.statusCode(), defaultResponse.body());
+            JsonNode defaultRecord = mapper.readTree(defaultResponse.body());
+            assertEquals("RUNNING", defaultRecord.get("status").asString());
+            assertEquals(firstAddress, defaultRecord.get("executorAddress").asString());
+            assertTrue(first.lastRunBody.get().contains("\"executorHandler\""));
+
+            // Explicit executorAddress selects the other instance; executorHandler and jobId are forwarded
+            HttpResponse<String> targeted = post(indexPort, "/api/plugins/xxl-job-3/trigger", null,
+                    "{\"appName\":\"" + app + "\",\"executorHandler\":\"demoHandler\","
+                            + "\"jobId\":424242,\"executorAddress\":\"" + secondAddress + "\",\"waitMs\":0}");
+            assertEquals(200, targeted.statusCode(), targeted.body());
+            JsonNode targetedRecord = mapper.readTree(targeted.body());
+            assertEquals("RUNNING", targetedRecord.get("status").asString());
+            assertEquals(secondAddress, targetedRecord.get("executorAddress").asString());
+            assertEquals(424242, targetedRecord.get("jobId").asInt());
+            assertEquals("demoHandler", targetedRecord.get("jobHandler").asString());
+            assertTrue(second.lastRunBody.get().contains("\"jobId\":424242"));
+            assertTrue(second.lastRunBody.get().contains("\"executorHandler\":\"demoHandler\""));
+
+            // Unknown address yields NO_EXECUTOR with a message naming the requested address
+            String ghostAddress = "http://127.0.0.1:19997/";
+            HttpResponse<String> ghost = post(indexPort, "/api/plugins/xxl-job-3/trigger", null,
+                    "{\"appName\":\"" + app + "\",\"jobHandler\":\"demoHandler\","
+                            + "\"executorAddress\":\"" + ghostAddress + "\",\"waitMs\":0}");
+            assertEquals(200, ghost.statusCode(), ghost.body());
+            JsonNode ghostRecord = mapper.readTree(ghost.body());
+            assertEquals("NO_EXECUTOR", ghostRecord.get("status").asString());
+            assertTrue(ghostRecord.get("message").asString().contains(ghostAddress));
+
+            // Canonical and legacy prefixes behave identically
+            HttpResponse<String> canonical = get(indexPort, "/api/plugins/xxl-job-3/executors");
+            HttpResponse<String> legacy = get(indexPort, "/api/xxl-job/executors");
+            assertEquals(200, canonical.statusCode());
+            assertEquals(200, legacy.statusCode());
+            assertEquals(mapper.readTree(canonical.body()).size(), mapper.readTree(legacy.body()).size());
+            assertTrue(canonical.body().contains(firstAddress) && canonical.body().contains(secondAddress));
+            assertTrue(legacy.body().contains(firstAddress) && legacy.body().contains(secondAddress));
+
+            // Remove one executor entry by address and optional appName
+            HttpResponse<String> removed = delete(indexPort, "/api/plugins/xxl-job-3/executors/"
+                    + "127.0.0.1:" + secondAddressPort(secondAddress) + "?appName=" + app);
+            assertEquals(200, removed.statusCode(), removed.body());
+            JsonNode removedBody = mapper.readTree(removed.body());
+            assertEquals(1, removedBody.get("deleted").asInt());
+            assertEquals("http://127.0.0.1:" + secondAddressPort(secondAddress),
+                    removedBody.get("address").asString());
+            assertEquals(app, removedBody.get("appName").asString());
+            JsonNode remaining = mapper.readTree(get(indexPort, "/api/plugins/xxl-job-3/executors").body());
+            assertNotNull(findExecutor(remaining, app));
+            assertTrue(remaining.toString().contains(firstAddress));
+
+            // Query form normalizes the response address the same way and omits appName when not supplied
+            int firstPort = secondAddressPort(firstAddress);
+            HttpResponse<String> removedFirst = delete(indexPort,
+                    "/api/plugins/xxl-job-3/executors?address=http%3A%2F%2F127.0.0.1%3A" + firstPort + "%2F");
+            assertEquals(200, removedFirst.statusCode(), removedFirst.body());
+            JsonNode removedFirstBody = mapper.readTree(removedFirst.body());
+            assertEquals(1, removedFirstBody.get("deleted").asInt());
+            assertEquals("http://127.0.0.1:" + firstPort, removedFirstBody.get("address").asString());
+            assertFalse(removedFirstBody.has("appName"), removedFirst.body());
+            JsonNode afterRemoval = mapper.readTree(get(indexPort,
+                    "/api/plugins/xxl-job-3/executors?includeExpired=true").body());
+            assertTrue(findExecutor(afterRemoval, app) == null, afterRemoval.toString());
+        }
+    }
+
+    private static int secondAddressPort(String address) {
+        return Integer.parseInt(address.substring(address.lastIndexOf(':') + 1, address.length() - 1));
     }
 
     @Test
@@ -141,7 +239,7 @@ class XxlJobSimulatorTest {
                 "{\"jobHandler\":\"demoHandler\"}");
         assertEquals(400, missingApp.statusCode());
         JsonNode missingAppError = mapper.readTree(missingApp.body());
-        assertEquals("bad_request", missingAppError.get("error").asString());
+        assertEquals("bad_request", missingAppError.get("code").asString());
         assertTrue(missingAppError.get("message").asString().contains("appName"));
         HttpResponse<String> missingHandler = post(indexPort, "/api/xxl-job/trigger", null,
                 "{\"appName\":\"some-app\"}");
@@ -311,7 +409,7 @@ class XxlJobSimulatorTest {
 
         HttpResponse<String> evicted = get(indexPort, "/api/xxl-job/records/" + ids.get(0));
         assertEquals(404, evicted.statusCode());
-        assertEquals("not_found", mapper.readTree(evicted.body()).get("error").asString());
+        assertEquals("not_found", mapper.readTree(evicted.body()).get("code").asString());
         HttpResponse<String> newest = get(indexPort, "/api/xxl-job/records/" + ids.get(3));
         assertEquals(200, newest.statusCode());
         JsonNode newestRecord = mapper.readTree(newest.body());
@@ -333,7 +431,7 @@ class XxlJobSimulatorTest {
         assertEquals(200, get(indexPort, "/api/xxl-job/records").statusCode());
         HttpResponse<String> adminRecords = get(ADMIN_PORT, "/api/xxl-job/records");
         assertEquals(404, adminRecords.statusCode());
-        assertEquals("not_found", mapper.readTree(adminRecords.body()).get("error").asString());
+        assertEquals("not_found", mapper.readTree(adminRecords.body()).get("code").asString());
         assertEquals(404, get(ADMIN_PORT, "/api/xxl-job/executors").statusCode());
         assertEquals(404, post(ADMIN_PORT, "/api/xxl-job/trigger", null,
                 "{\"appName\":\"x\",\"jobHandler\":\"y\"}").statusCode());
@@ -344,7 +442,7 @@ class XxlJobSimulatorTest {
         String html = page.body();
         assertTrue(html.contains("XXL-JOB 调度中心"), html);
         assertTrue(html.contains("触发一次"));
-        assertTrue(html.contains("var API = '/api/xxl-job'"));
+        assertTrue(html.contains("var API = '/api/plugins/xxl-job-3'"));
         assertTrue(html.contains("API + '/trigger'"));
         assertTrue(html.contains("API + '/records?limit=50'"));
 
@@ -353,7 +451,7 @@ class XxlJobSimulatorTest {
         String body = registryBody("EXECUTOR", app, "http://127.0.0.1:19998/");
         HttpResponse<String> registryOnIndex = post(indexPort, "/api/registry", TOKEN, body);
         assertEquals(404, registryOnIndex.statusCode(), registryOnIndex.body());
-        assertEquals("not_found", mapper.readTree(registryOnIndex.body()).get("error").asString());
+        assertEquals("not_found", mapper.readTree(registryOnIndex.body()).get("code").asString());
         assertEquals(200, codeOf(post(ADMIN_PORT, "/api/registry", TOKEN, body)));
         assertNotNull(findExecutor(mapper.readTree(get(indexPort, "/api/xxl-job/executors").body()), app));
         assertEquals(200, codeOf(post(ADMIN_PORT, "/api/registryRemove", TOKEN, body)));
@@ -430,7 +528,7 @@ class XxlJobSimulatorTest {
                 get(indexPort, "/api/xxl-job/records?status=SUCCESS").body()).size());
         HttpResponse<String> unknown = get(indexPort, "/api/xxl-job/records?status=DONE");
         assertEquals(400, unknown.statusCode());
-        assertEquals("bad_request", mapper.readTree(unknown.body()).get("error").asString());
+        assertEquals("bad_request", mapper.readTree(unknown.body()).get("code").asString());
 
         HttpResponse<String> clearFiltered = delete(indexPort, "/api/xxl-job/records?status=NO_EXECUTOR");
         assertEquals(200, clearFiltered.statusCode(), clearFiltered.body());
@@ -455,19 +553,19 @@ class XxlJobSimulatorTest {
             }
             String method = api.get("method").asString();
             String path = api.get("path").asString();
-            if ("GET".equals(method) && "/api/xxl-job/executors".equals(path)) {
+            if ("GET".equals(method) && "/api/plugins/xxl-job-3/executors".equals(path)) {
                 executorsApi = true;
             }
-            if ("POST".equals(method) && "/api/xxl-job/trigger".equals(path)) {
+            if ("POST".equals(method) && "/api/plugins/xxl-job-3/trigger".equals(path)) {
                 triggerApi = true;
             }
-            if ("GET".equals(method) && "/api/xxl-job/records".equals(path)) {
+            if ("GET".equals(method) && "/api/plugins/xxl-job-3/records".equals(path)) {
                 recordsApi = true;
             }
-            if ("GET".equals(method) && "/api/xxl-job/records/{id}".equals(path)) {
+            if ("GET".equals(method) && "/api/plugins/xxl-job-3/records/{id}".equals(path)) {
                 recordApi = true;
             }
-            if ("DELETE".equals(method) && "/api/xxl-job/records".equals(path)) {
+            if ("DELETE".equals(method) && "/api/plugins/xxl-job-3/records".equals(path)) {
                 deleteApi = true;
             }
         }
@@ -477,19 +575,74 @@ class XxlJobSimulatorTest {
         assertFalse(manifest.get("managementExamples").toString().contains("{{indexUrl}}"));
         JsonNode openapi = mapper.readTree(get(indexPort, "/api/openapi.json").body());
         assertEquals("3.0.3", openapi.get("openapi").asString());
-        assertTrue(openapi.get("paths").get("/api/xxl-job/records").has("get"));
-        assertTrue(openapi.get("paths").get("/api/xxl-job/records").has("delete"));
-        assertTrue(openapi.get("paths").get("/api/xxl-job/trigger").has("post"));
+        assertTrue(openapi.get("paths").get("/api/plugins/xxl-job-3/records").has("get"));
+        assertTrue(openapi.get("paths").get("/api/plugins/xxl-job-3/records").has("delete"));
+        assertTrue(openapi.get("paths").get("/api/plugins/xxl-job-3/trigger").has("post"));
+        JsonNode schemas = openapi.get("components").get("schemas");
+        assertTrue(schemas.has("ErrorResponse") && schemas.has("XxlJobExecutor")
+                && schemas.has("XxlJobTriggerRequest") && schemas.has("XxlJobTriggerRecord"),
+                schemas.toString());
+        JsonNode triggerRequest = openapi.get("paths").get("/api/plugins/xxl-job-3/trigger")
+                .get("post").get("requestBody").get("content").get("application/json").get("schema");
+        assertEquals("#/components/schemas/XxlJobTriggerRequest", triggerRequest.get("$ref").asString());
+        assertEquals(1, triggerRequest.size());
+        JsonNode recordResponse = openapi.get("paths").get("/api/plugins/xxl-job-3/records/{id}")
+                .get("get").get("responses").get("200").get("content").get("application/json").get("schema");
+        assertEquals("#/components/schemas/XxlJobTriggerRecord", recordResponse.get("$ref").asString());
+        JsonNode recordNotFound = openapi.get("paths").get("/api/plugins/xxl-job-3/records/{id}")
+                .get("get").get("responses").get("404").get("content").get("application/json").get("schema");
+        assertEquals("#/components/schemas/ErrorResponse", recordNotFound.get("$ref").asString());
+        JsonNode deleteExecutorOp = openapi.get("paths")
+                .get("/api/plugins/xxl-job-3/executors/{address}").get("delete");
+        JsonNode deleteExecutorContent = deleteExecutorOp.get("responses").get("200")
+                .get("content").get("application/json");
+        JsonNode deleteExecutorSchema = deleteExecutorContent.get("schema");
+        assertFalse(deleteExecutorSchema.get("required").toString().contains("appName"),
+                deleteExecutorSchema.toString());
+        assertTrue(deleteExecutorSchema.get("required").toString().contains("address"));
+        JsonNode deleteExecutorExample = deleteExecutorContent.get("example");
+        assertEquals("http://127.0.0.1:9999", deleteExecutorExample.get("address").asString());
+        assertTrue(deleteExecutorOp.get("description").asString().contains("normalized"));
+
+        JsonNode manifestDeleteExample = null;
+        for (JsonNode api : manifest.get("managementApis")) {
+            if ("deleteXxlJobExecutor".equals(api.get("operationId").asString())) {
+                for (JsonNode r : api.get("responses")) {
+                    if ("200".equals(r.get("status").asString())) {
+                        manifestDeleteExample = r.get("example");
+                    }
+                }
+            }
+        }
+        assertNotNull(manifestDeleteExample);
+        assertEquals("http://127.0.0.1:9999", manifestDeleteExample.get("address").asString());
 
         HttpResponse<String> llms = get(indexPort, "/llms.txt");
         String text = llms.body();
         assertTrue(text.contains("indexUrl: http://127.0.0.1:" + indexPort), text);
         assertTrue(text.contains("## 管理 API"));
-        assertTrue(text.contains("DELETE /api/xxl-job/records"));
+        assertTrue(text.contains("DELETE /api/plugins/xxl-job-3/records"));
         assertTrue(text.contains("curl -sS -X DELETE"));
         assertTrue(text.contains("status=SUCCESS"));
+        assertTrue(text.contains("executorHandler"), text);
+        assertTrue(text.contains("executorAddress"), text);
+        assertTrue(text.contains("jobId"), text);
+        assertTrue(text.contains("includeExpired=true"), text);
         assertTrue(text.contains("/api/openapi.json"));
         assertFalse(text.contains("{{indexUrl}}"));
+        int deleteExecutorStart = text.indexOf(
+                "#### DELETE /api/plugins/xxl-job-3/executors/{address}");
+        assertTrue(deleteExecutorStart >= 0, text);
+        int deleteExecutorEnd = text.indexOf("\n#### ", deleteExecutorStart + 10);
+        String deleteExecutorSection = text.substring(deleteExecutorStart,
+                deleteExecutorEnd > 0 ? deleteExecutorEnd : text.length());
+        int deleteResponseStart = deleteExecutorSection.indexOf("Response 200:");
+        int deleteBlockStart = deleteExecutorSection.indexOf("```json", deleteResponseStart) + 7;
+        int deleteBlockEnd = deleteExecutorSection.indexOf("```", deleteBlockStart);
+        JsonNode llmsDeleteExample = mapper.readTree(
+                deleteExecutorSection.substring(deleteBlockStart, deleteBlockEnd));
+        assertEquals("http://127.0.0.1:9999", llmsDeleteExample.get("address").asString());
+        assertTrue(deleteExecutorSection.contains("normalized"), deleteExecutorSection);
     }
 
     // ------------------------------------------------------------------ helpers

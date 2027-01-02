@@ -1,6 +1,8 @@
 package io.mwone.plugins.redis;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -184,6 +186,64 @@ final class RedisEngine {
 
     String serverRunId() {
         return serverRunId;
+    }
+
+    // ------------------------------------------------------------------ index-port management views
+
+    record KeyView(String key, String keyBase64, int db, String type, long ttlMs) {
+    }
+
+    List<KeyView> listKeys(int db, String pattern) {
+        validateDb(db);
+        String effectivePattern = pattern == null || pattern.isEmpty() ? "*" : pattern;
+        String rawPattern = RedisKeyUtil.str(effectivePattern.getBytes(StandardCharsets.UTF_8));
+        synchronized (monitor) {
+            List<String> keys = store.keys(db);
+            keys.sort(Comparator.naturalOrder());
+            List<KeyView> result = new ArrayList<>();
+            for (String key : keys) {
+                if (!RedisKeyUtil.globMatch(rawPattern, key)) {
+                    continue;
+                }
+                RedisStore.Entry entry = store.get(db, key);
+                if (entry == null) {
+                    continue;
+                }
+                byte[] raw = RedisKeyUtil.bytes(key);
+                result.add(new KeyView(new String(raw, StandardCharsets.UTF_8),
+                        Base64.getEncoder().encodeToString(raw), db, entry.type, store.ttlMs(db, entry)));
+            }
+            return result;
+        }
+    }
+
+    int flushDb(int db) {
+        validateDb(db);
+        synchronized (monitor) {
+            int removed = store.dbsize(db);
+            store.flushDb(db);
+            return removed;
+        }
+    }
+
+    int flushAll() {
+        synchronized (monitor) {
+            int removed = 0;
+            for (int db = 0; db < store.databaseCount(); db++) {
+                removed += store.dbsize(db);
+                store.flushDb(db);
+            }
+            return removed;
+        }
+    }
+
+    private void validateDb(int db) {
+        if (mode == RedisMode.CLUSTER && db != 0) {
+            throw new IllegalArgumentException("only db 0 is available in cluster mode");
+        }
+        if (db < 0 || db >= store.databaseCount()) {
+            throw new IllegalArgumentException("db must be in 0.." + (store.databaseCount() - 1) + ": " + db);
+        }
     }
 
     // ------------------------------------------------------------------ command execution

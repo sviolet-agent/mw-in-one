@@ -41,7 +41,8 @@ public class ApolloPlugin implements SimPlugin {
                         "Multiple Config Service and Admin Service ports share one config store (default cluster fallback)",
                         "Index-page editor: publish creates a release and notifies listeners immediately",
                         "AI/CLI management API on the index port: list, detail, publish (optional format) and "
-                                + "idempotent delete; OpenAPI and curl examples are exposed via /llms.txt"),
+                                + "idempotent delete, batch delete by appId and empty-content reset; OpenAPI and "
+                                + "curl examples are exposed via /llms.txt"),
                 List.of(
                         "MySQL/Portal, environments, release history/rollback, gray release, approval, permissions",
                         "Public namespaces, dataCenter/label-specific configs, incremental sync (configSyncType)",
@@ -123,6 +124,6 @@ public class ApolloPlugin implements SimPlugin {
         List<PageView> pages = List.of(new PageView("Apollo 配置管理", "/pages/apollo-3/index.html",
                 "填写 appId / cluster / namespace，编辑配置并发布"));
         return new PluginPresentation(List.of(mode), pages, ApolloManagementDocs.apis(),
-                ApolloManagementDocs.examples(), ApolloManagementDocs.notes());
+                ApolloManagementDocs.examples(), ApolloManagementDocs.notes(), ApolloManagementDocs.schemas());
     }
 }

@@ -349,6 +349,170 @@ class ApolloSimulatorTest {
         assertFalse(text.contains("{{indexUrl}}"));
     }
 
+    @Test
+    void deleteAndResetWakeLongPollersBatchDeleteAndUnifiedErrors() throws Exception {
+        String app = "wake-" + Long.toString(System.nanoTime(), 36);
+        publish(indexPort, app, "default", "application", "k=v1\n");
+        HttpResponse<String> initial = getAbsolute(notificationsUrl(
+                CONFIG_PORT_1, app, "default",
+                "[{\"namespaceName\":\"application\",\"notificationId\":-1}]"));
+        assertEquals(200, initial.statusCode());
+        long currentId = mapper.readTree(initial.body()).get(0).get("notificationId").asLong();
+        String upToDate = "[{\"namespaceName\":\"application\",\"notificationId\":" + currentId + "}]";
+
+        // DELETE wakes matching long-poll waiters promptly with a newer notification id
+        CompletableFuture<HttpResponse<String>> deleting = http.sendAsync(
+                HttpRequest.newBuilder(URI.create(notificationsUrl(CONFIG_PORT_2, app, "default", upToDate)))
+                        .timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        Thread.sleep(250);
+        assertEquals(200, delete(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application").statusCode());
+        HttpResponse<String> deleteWake = deleting.get(5, TimeUnit.SECONDS);
+        assertEquals(200, deleteWake.statusCode(), deleteWake.body());
+        long afterDeleteId = mapper.readTree(deleteWake.body()).get(0).get("notificationId").asLong();
+        assertTrue(afterDeleteId > currentId);
+        assertEquals(404, get(CONFIG_PORT_1, "/configs/" + app + "/default/application").statusCode());
+
+        // Unified error format on 404 and 400
+        HttpResponse<String> missing = get(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application");
+        assertEquals(404, missing.statusCode());
+        JsonNode missingBody = mapper.readTree(missing.body());
+        assertEquals("not_found", missingBody.get("code").asString());
+        assertTrue(missingBody.get("message").asString().contains("配置不存在"));
+        HttpResponse<String> badToken = get(indexPort, "/api/plugins/apollo-3/configs/bad$app/default/application");
+        assertEquals(400, badToken.statusCode());
+        assertEquals("bad_request", mapper.readTree(badToken.body()).get("code").asString());
+
+        // reset on a missing exact config creates a new empty config with a fresh releaseId/releaseKey
+        HttpResponse<String> resetMissing = post(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application/reset", "{}");
+        assertEquals(200, resetMissing.statusCode(), resetMissing.body());
+        JsonNode resetMissingBody = mapper.readTree(resetMissing.body());
+        assertEquals("", resetMissingBody.get("content").asString());
+        assertEquals(0, resetMissingBody.get("size").asInt());
+        assertEquals(200, get(indexPort, "/api/plugins/apollo-3/configs/" + app + "/default/application").statusCode());
+
+        // reset publishes empty content, wakes waiters and clears the client-visible value
+        publish(indexPort, app, "default", "application", "k=v2\n");
+        // notification id is monotonic; use -1 to fetch the current id directly
+        HttpResponse<String> currentResp = getAbsolute(notificationsUrl(
+                CONFIG_PORT_1, app, "default",
+                "[{\"namespaceName\":\"application\",\"notificationId\":-1}]"));
+        long idBeforeReset = mapper.readTree(currentResp.body()).get(0).get("notificationId").asLong();
+        String beforeReset = "[{\"namespaceName\":\"application\",\"notificationId\":" + idBeforeReset + "}]";
+        CompletableFuture<HttpResponse<String>> resetting = http.sendAsync(
+                HttpRequest.newBuilder(URI.create(notificationsUrl(CONFIG_PORT_1, app, "default", beforeReset)))
+                        .timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        Thread.sleep(250);
+        HttpResponse<String> reset = post(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application/reset", "{}");
+        assertEquals(200, reset.statusCode(), reset.body());
+        JsonNode resetDetail = mapper.readTree(reset.body());
+        assertEquals("", resetDetail.get("content").asString());
+        HttpResponse<String> resetWake = resetting.get(5, TimeUnit.SECONDS);
+        assertEquals(200, resetWake.statusCode(), resetWake.body());
+        assertTrue(mapper.readTree(resetWake.body()).get(0).get("notificationId").asLong() > idBeforeReset);
+        JsonNode clientConfig = mapper.readTree(
+                get(CONFIG_PORT_1, "/configs/" + app + "/default/application").body());
+        assertEquals(0, clientConfig.get("configurations").size());
+
+        // Batch delete by appId (+ optional cluster) removes matching configs in one call
+        publish(indexPort, app, "default", "application", "a=1\n");
+        publish(indexPort, app, "default", "feature.yaml", "feature: true\n");
+        publish(indexPort, app, "other", "application", "b=2\n");
+        HttpResponse<String> batch = delete(indexPort,
+                "/api/plugins/apollo-3/configs?appId=" + app + "&cluster=default");
+        assertEquals(200, batch.statusCode(), batch.body());
+        JsonNode batchBody = mapper.readTree(batch.body());
+        assertEquals(2, batchBody.get("deleted").asInt());
+        assertEquals(2, batchBody.get("configs").size());
+        assertEquals(404, get(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/application").statusCode());
+        assertEquals(404, get(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/default/feature.yaml").statusCode());
+        assertEquals(200, get(indexPort,
+                "/api/plugins/apollo-3/configs/" + app + "/other/application").statusCode());
+        HttpResponse<String> batchRemaining = delete(indexPort,
+                "/api/plugins/apollo-3/configs?appId=" + app);
+        assertEquals(200, batchRemaining.statusCode(), batchRemaining.body());
+        assertEquals(1, mapper.readTree(batchRemaining.body()).get("deleted").asInt());
+        HttpResponse<String> batchEmpty = delete(indexPort,
+                "/api/plugins/apollo-3/configs?appId=" + app);
+        assertEquals(200, batchEmpty.statusCode());
+        assertEquals(0, mapper.readTree(batchEmpty.body()).get("deleted").asInt());
+        assertEquals(400, delete(indexPort, "/api/plugins/apollo-3/configs?cluster=default").statusCode());
+    }
+
+    @Test
+    void openApiExposesReusableSchemasErrorResponsesAndDynamicServer() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + indexPort + "/api/openapi.json"))
+                .header("X-Forwarded-Host", "demo.example")
+                .timeout(Duration.ofSeconds(5)).GET().build();
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        JsonNode openapi = mapper.readTree(response.body());
+        assertTrue(openapi.get("servers").get(0).get("url").asString().contains("demo.example:" + indexPort),
+                openapi.get("servers").toString());
+        JsonNode schemas = openapi.get("components").get("schemas");
+        assertTrue(schemas.has("ErrorResponse"), schemas.toString());
+        assertTrue(schemas.has("ApolloConfigSummary") && schemas.has("ApolloConfigDetail"));
+        assertEquals("object", schemas.get("ErrorResponse").get("type").asString());
+        assertTrue(schemas.get("ErrorResponse").get("required").toString().contains("code"));
+        JsonNode detail = openapi.get("paths").get("/api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}");
+        JsonNode notFound = detail.get("get").get("responses").get("404");
+        assertEquals("#/components/schemas/ErrorResponse",
+                notFound.get("content").get("application/json").get("schema").get("$ref").asString());
+        JsonNode badRequest = detail.get("get").get("responses").get("400");
+        assertEquals("#/components/schemas/ErrorResponse",
+                badRequest.get("content").get("application/json").get("schema").get("$ref").asString());
+
+        // Reset 200 examples are consistent (empty content, size 0) in OpenAPI, manifest and llms.txt
+        JsonNode resetOp = openapi.get("paths")
+                .get("/api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}/reset").get("post");
+        JsonNode openapiResetExample = resetOp.get("responses").get("200").get("content")
+                .get("application/json").get("example");
+        assertEquals("", openapiResetExample.get("content").asString());
+        assertEquals(0, openapiResetExample.get("size").asInt());
+        assertEquals("#/components/schemas/ApolloConfigDetail",
+                resetOp.get("responses").get("200").get("content").get("application/json")
+                        .get("schema").get("$ref").asString());
+
+        JsonNode manifest = mapper.readTree(get(indexPort, "/api/manifest").body());
+        JsonNode manifestResetExample = null;
+        for (JsonNode api : manifest.get("managementApis")) {
+            if ("resetApolloConfig".equals(api.get("operationId").asString())) {
+                for (JsonNode r : api.get("responses")) {
+                    if ("200".equals(r.get("status").asString())) {
+                        manifestResetExample = r.get("example");
+                    }
+                }
+            }
+        }
+        assertNotNull(manifestResetExample, manifest.get("managementApis").toString());
+        assertEquals("", manifestResetExample.get("content").asString());
+        assertEquals(0, manifestResetExample.get("size").asInt());
+        assertTrue(manifest.get("managementNotes").get("apollo-3").toString()
+                .contains("does not exist it creates a new empty config"),
+                manifest.get("managementNotes").toString());
+
+        String llms = get(indexPort, "/llms.txt").body();
+        int sectionStart = llms.indexOf(
+                "#### POST /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}/reset");
+        assertTrue(sectionStart >= 0, llms);
+        int nextSection = llms.indexOf("\n#### ", sectionStart + 10);
+        String resetSection = llms.substring(sectionStart, nextSection > 0 ? nextSection : llms.length());
+        int responseStart = resetSection.indexOf("Response 200:");
+        int blockStart = resetSection.indexOf("```json", responseStart) + 7;
+        int blockEnd = resetSection.indexOf("```", blockStart);
+        JsonNode llmsResetExample = mapper.readTree(resetSection.substring(blockStart, blockEnd));
+        assertEquals("", llmsResetExample.get("content").asString());
+        assertEquals(0, llmsResetExample.get("size").asInt());
+        assertTrue(resetSection.contains("creates a new empty config"), resetSection);
+    }
+
     private JsonNode publish(int index, String appId, String cluster, String namespace, String content) throws Exception {
         String body = mapper.writeValueAsString(Map.of("content", content));
         HttpResponse<String> response = put(index,
@@ -373,6 +537,14 @@ class ApolloSimulatorTest {
                 .timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8)).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(int port, String path, String json) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8)).build();
         return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
