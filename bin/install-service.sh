@@ -24,10 +24,16 @@ fi
 
 chmod +x "$START_SCRIPT"
 
-JAVA_BIN="$(command -v java || true)"
+JAVA_BIN=""
+if [[ -L /etc/alternatives/java ]] && JAVA_TARGET="$(readlink -f /etc/alternatives/java 2>/dev/null)" && [[ -x "$JAVA_TARGET" ]]; then
+  JAVA_BIN="$JAVA_TARGET"
+else
+  JAVA_BIN="$(command -v java || true)"
+fi
+
 JAVA_HOME_ENV=""
 if [[ -n "$JAVA_BIN" ]]; then
-  JAVA_HOME_ENV="$(dirname "$(dirname "$(readlink -f "$JAVA_BIN")")")"
+  JAVA_HOME_ENV="$(cd "$(dirname "$(dirname "$JAVA_BIN")")" && pwd)"
 fi
 
 cat > "$SERVICE_FILE" <<EOF
