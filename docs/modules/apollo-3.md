@@ -42,7 +42,7 @@
 
 ### 管理面（仅在索引端口）
 
-- 页面：`/pages/apollo-3/index.html`（索引页提供入口）。
+- 页面：`/pages/apollo-3/index.html`（索引页提供入口）。左侧列出已发布配置，点击条目会读取详情并回填右侧表单（appId/cluster/namespace/content/releaseKey）；页面上的“删除配置”按钮经确认后调用单条 DELETE 接口，成功后刷新列表并回到新建状态。
 - `GET /api/plugins/apollo-3/configs`：配置摘要列表（按 appId/cluster/namespace 排序），字段为 `appId`、`cluster`、`namespace`、`format`、`formatName`、`size`、`releaseKey`、`updatedAt`；**不返回 `content`**，读取正文走详情接口。
 - `GET /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：精确读取（不回退 `default` 集群）配置详情，含 `content` 与发布元数据；不存在返回 404 `{"code":"not_found","message":"配置不存在"}`，非法 token/参数返回 400 `{"code":"bad_request","message":"..."}`。
 - `PUT /api/plugins/apollo-3/configs/{appId}/{cluster}/{namespace}`：保存并发布（新建或覆盖）。body 为 `{"content":"...","format":"..."}`；`content` 省略/null 按空字符串处理，可选 `format` 为 `properties|yaml|yml|json|txt|xml`，省略时按 namespace 后缀判定。返回新 releaseKey；发布后立即唤醒匹配的长轮询。
@@ -87,7 +87,7 @@
 
 - 官方客户端回归：`ApolloClientE2ETest`（apollo-client 2.6.0：meta 发现 → properties 读取 → 长轮询推送刷新 → YAML `ConfigFile` 内容及更新）。
 - Spring Boot 启动链路回归：`ApolloSpringBootstrapE2ETest`（Spring Boot 4.2.1 + `apollo-client` 2.6.0：`app.id`、`apollo.meta`、`apollo.bootstrap.enabled/eagerLoad/namespaces` 写在 Spring 配置中，启动 Bean 内调用 `ConfigService.getConfig("application")` 能拿到远程配置且 `ConfigSourceType != NONE`）。
-- 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、DELETE/reset 唤醒长轮询、批量删除、统一错误体、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源、OpenAPI `components.schemas`/错误响应/动态 servers、`managementApis`/`llms.txt` curl 示例）。
+- 协议级回归：`ApolloSimulatorTest`（多 Config 端口共享、304、404/400、default 集群回退、`.properties` 归一化、长轮询立即返回与超时 304、DELETE/reset 唤醒长轮询、批量删除、统一错误体、`/services` 动态 Host、管理 API 仅在索引端口、管理页静态资源（页面脚本不含 NUL 属性字符、含删除按钮与 DELETE 调用）、OpenAPI `components.schemas`/错误响应/动态 servers、`managementApis`/`llms.txt` curl 示例）。
 - 持久化回归：`ApolloConfigStorePersistenceTest`（发布后重启加载、releaseKey/releaseId/updatedAt 保持、YAML 命名空间、重启后序号递增、空 `data-dir` 纯内存）。
 
 ## 配置示例

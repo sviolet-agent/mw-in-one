@@ -255,6 +255,10 @@ class ApolloSimulatorTest {
         HttpResponse<String> page = get(indexPort, "/pages/apollo-3/index.html");
         assertEquals(200, page.statusCode());
         assertTrue(page.body().contains("Apollo 配置管理"));
+        assertFalse(page.body().contains("\0"), "page must not put NUL characters into HTML attributes");
+        assertTrue(page.body().contains("c.appId + '|' + c.cluster + '|' + c.namespace"));
+        assertTrue(page.body().contains("id=\"delete-btn\""));
+        assertTrue(page.body().contains("method: 'DELETE'"));
         assertEquals(404, get(CONFIG_PORT_1, "/pages/apollo-3/index.html").statusCode());
     }
 

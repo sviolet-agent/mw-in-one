@@ -13,7 +13,7 @@
 | 模块 id | 中间件 / 形态 | 状态 | 模块文档 |
 | --- | --- | --- | --- |
 | `eureka` | Eureka Server（REST，JSON+XML，多端口共享注册表，实例删除/重置管理 API） | 已完成 | [docs/modules/eureka.md](docs/modules/eureka.md) |
-| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页，索引端口管理 API 支持列表/详情/发布/删除/批量删除/reset 并唤醒长轮询） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
+| `apollo-3` | Apollo 配置中心（服务端 3.1.0 线，配置读写/长轮询/管理页（列表选择编辑、发布、删除），索引端口管理 API 支持列表/详情/发布/删除/批量删除/reset 并唤醒长轮询） | 已完成 | [docs/modules/apollo-3.md](docs/modules/apollo-3.md) |
 | `redis-8` | Redis 8.6.10 线（单机 / 哨兵 / Cluster，RESP2+RESP3，Lua/Redisson，keys 查询与 db/flush 管理 API） | 已完成 | [docs/modules/redis-8.md](docs/modules/redis-8.md) |
 | `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册、触发页、回调记录、自动化触发 API、executorAddress 指定执行器、过期执行器查看/清理、状态过滤与记录清理，规范前缀 `/api/plugins/xxl-job-3/**`） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
 | `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、节点、watch、多端口 ensemble 外观，tree 查询与子树删除管理 API） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |

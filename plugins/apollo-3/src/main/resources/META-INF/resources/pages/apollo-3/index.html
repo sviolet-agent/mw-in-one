@@ -12,7 +12,7 @@
     <div class="brand-mark">ap</div>
     <div class="brand-text">
       <h1>Apollo 配置管理 <span class="pill">apollo-3</span></h1>
-      <p>填写 appId / cluster / namespace，编辑配置并发布；发布即产生新 release 并通知长轮询客户端</p>
+      <p>填写 appId / cluster / namespace，编辑、发布或删除配置；发布即产生新 release 并通知长轮询客户端</p>
     </div>
   </div>
   <div class="topbar-actions">
@@ -52,6 +52,7 @@
       <div class="row" style="margin-top:12px">
         <button class="btn primary" id="publish-btn" type="button">保存并发布</button>
         <button class="btn" id="new-btn" type="button">新建配置</button>
+        <button class="btn danger" id="delete-btn" type="button" disabled>删除配置</button>
         <span class="spacer"></span>
         <span id="status" class="status"></span>
       </div>
@@ -76,6 +77,7 @@
   var statusEl = document.getElementById('status');
   var releaseEl = document.getElementById('release-info');
   var formTitle = document.getElementById('form-title');
+  var deleteBtn = document.getElementById('delete-btn');
 
   function esc(value) {
     if (value === null || value === undefined) return '';
@@ -84,8 +86,9 @@
     });
   }
 
+  // 用 '|' 作为键分隔符：HTML 解析器会把 NUL 字符替换为 U+FFFD，而 token 合法字符不含 '|'
   function keyOf(c) {
-    return c.appId + '\u0000' + c.cluster + '\u0000' + c.namespace;
+    return c.appId + '|' + c.cluster + '|' + c.namespace;
   }
 
   function configPath(appId, cluster, namespace) {
@@ -105,9 +108,22 @@
       + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
   }
 
+  function selectedConfig() {
+    if (selectedKey === null) return null;
+    for (var i = 0; i < configs.length; i++) {
+      if (keyOf(configs[i]) === selectedKey) return configs[i];
+    }
+    return null;
+  }
+
+  function updateDeleteButton() {
+    deleteBtn.disabled = !selectedConfig();
+  }
+
   function renderList() {
     if (!configs.length) {
       listEl.innerHTML = '<div class="muted">还没有已发布的配置。填写右侧表单后点击“保存并发布”。</div>';
+      updateDeleteButton();
       return;
     }
     listEl.innerHTML = '<ul class="config-list">' + configs.map(function (c) {
@@ -117,6 +133,7 @@
         + '<div class="config-meta">' + esc(c.formatName) + ' · ' + esc(c.size) + ' 字符 · ' + esc(formatTime(c.updatedAt)) + '</div>'
         + '</li>';
     }).join('') + '</ul>';
+    updateDeleteButton();
   }
 
   function getExact(appId, cluster, namespace) {
@@ -187,6 +204,38 @@
     appIdInput.focus();
   }
 
+  function deleteConfig() {
+    var found = selectedConfig();
+    if (!found) {
+      setStatus('请先在左侧列表中选择要删除的配置', 'err');
+      return;
+    }
+    var label = found.appId + ' / ' + found.cluster + ' / ' + found.namespace;
+    if (!window.confirm('确定删除配置 ' + label + ' 吗？\n删除后不可恢复，数据面读取会返回 404。')) return;
+    setStatus('删除中…', '');
+    fetch(configPath(found.appId, found.cluster, found.namespace), {
+      method: 'DELETE',
+      headers: { 'Accept': 'application/json' }
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (!res.ok) throw new Error(body.message || body.error || ('HTTP ' + res.status));
+          return body;
+        });
+      })
+      .then(function (body) {
+        var removed = body.deleted !== false;
+        selectedKey = null;
+        formTitle.textContent = '新建配置';
+        contentInput.value = '';
+        releaseEl.textContent = '';
+        return loadList(null).then(function () {
+          setStatus(removed ? '已删除' : '配置已不存在，列表已刷新', 'ok');
+        });
+      })
+      .catch(function (err) { setStatus('删除失败：' + err.message, 'err'); });
+  }
+
   function publish() {
     var appId = appIdInput.value.trim();
     var cluster = clusterInput.value.trim();
@@ -204,7 +253,7 @@
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (body) {
-          if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+          if (!res.ok) throw new Error(body.message || body.error || ('HTTP ' + res.status));
           return body;
         });
       })
@@ -224,6 +273,7 @@
   });
   document.getElementById('publish-btn').addEventListener('click', publish);
   document.getElementById('new-btn').addEventListener('click', newConfig);
+  deleteBtn.addEventListener('click', deleteConfig);
   document.addEventListener('keydown', function (event) {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') publish();
   });
