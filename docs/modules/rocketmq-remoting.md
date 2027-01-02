@@ -5,7 +5,7 @@
 - 模拟 **RocketMQ 5.5.1 服务端线的经典 Remoting 协议**：同一进程内同时提供 NameServer 与 Broker 两个端口，覆盖 4.x/5.x 经典 Remoting 客户端（`DefaultMQProducer`、`DefaultMQPushConsumer`、`DefaultMQPullConsumer` 等）。
 - 官方客户端验证版本（仅 `testImplementation`，不进入运行时）：
   - `org.apache.rocketmq:rocketmq-client:5.5.1`（经典 Remoting 客户端；测试作用域排除其传递的 Netty，复用核心的 Boot 管理 Netty 4.2.x）
-- **RocketMQ gRPC（5.x proxy 协议）不在本模块范围**，作为后续独立模块 `rocketmq-grpc`；本模块也不模拟 NameServer 集群/Broker 集群，只做单 NameServer + 单 Master Broker（brokerId=0）的地址级模拟。
+- **RocketMQ gRPC（5.x proxy 协议）不在本模块范围**，由独立模块 [rocketmq-grpc](rocketmq-grpc.md) 提供；本模块也不模拟 NameServer 集群/Broker 集群，只做单 NameServer + 单 Master Broker（brokerId=0）的地址级模拟。
 - 运行时只依赖 `:core`（及其 Netty 基线），不引入任何 `org.apache.rocketmq` 客户端 jar。
 
 ## 配置
@@ -65,7 +65,7 @@
 
 ## 明确不做 / 不支持
 
-- RocketMQ gRPC 协议（`rocketmq-client-java` / 5.x proxy）：后续独立模块。
+- RocketMQ gRPC 协议（`rocketmq-client-java` / 5.x proxy）：由独立模块 `rocketmq-grpc` 提供。
 - 消息持久化、主从同步/HA、broker 注册与路由表动态变化、多 broker/多 NameServer。
 - 批量发送（`SEND_BATCH_MESSAGE` 返回 `REQUEST_CODE_NOT_SUPPORTED`）、事务消息（HalfMessage/结束事务/回查均明确返回 `REQUEST_CODE_NOT_SUPPORTED`）、消费重试/DLQ、消息回退（`CONSUMER_SEND_MSG_BACK` 返回不支持）、轨迹/加密。
 - Broker 侧 TAG 过滤（依赖客户端本地过滤）；SQL92 只支持上述子集，不支持的语法会明确返回解析错误；ClassFilter 不支持。管理类请求（查看/重置位点、创建/删除 topic、broker 信息、客户端连接列表等）。

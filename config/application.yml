@@ -100,3 +100,21 @@ sim:
       max-pull-hold-ms: 30000
       # Consumers without a heartbeat for this many seconds are removed.
       consumer-timeout-seconds: 120
+    rocketmq-grpc:
+      enabled: true
+      # gRPC Proxy port (rocketmq-client-java endpoints=host:8082).
+      # RocketMQ proxy defaults to 8081, which is used by xxl-job-3 above.
+      port: 8082
+      broker-name: broker-a
+      # Read/write queue count per auto-created topic.
+      queue-nums: 4
+      # Hard cap on stored messages per queue; sends fail with TOO_MANY_REQUESTS beyond it.
+      max-messages-per-queue: 10000
+      # Default long-polling timeout sent to Push Consumers and used by ReceiveMessage.
+      long-poll-timeout-ms: 15000
+      # Receive batch size advertised to Push Consumers (actual return is also capped by request batch_size).
+      receive-batch-size: 32
+      # Invisible duration for Push Consumer deliveries (auto_renew=true), in milliseconds.
+      invisible-duration-ms: 60000
+      # Max message body size advertised to producers and enforced on SendMessage (4 MiB).
+      max-message-size: 4194304

@@ -89,6 +89,20 @@ tasks.register('verifyRuntimeDependencies') {
             'com.alibaba.nacos',
             'io.grpc'
         ] as Set
+        // Server-side protocol/runtime artifacts required by the gRPC simulator module:
+        // rocketmq-proto is the shared wire contract (not the Java client), and these
+        // io.grpc artifacts are the plain server runtime, not an official middleware client.
+        def allowedRuntimeArtifacts = [
+            'org.apache.rocketmq:rocketmq-proto',
+            'io.grpc:grpc-api',
+            'io.grpc:grpc-context',
+            'io.grpc:grpc-core',
+            'io.grpc:grpc-netty-shaded',
+            'io.grpc:grpc-protobuf',
+            'io.grpc:grpc-protobuf-lite',
+            'io.grpc:grpc-stub',
+            'io.grpc:grpc-util'
+        ] as Set
         def violations = []
         def projects = rootProject.subprojects.findAll {
             it.configurations.findByName('runtimeClasspath') != null
@@ -98,7 +112,8 @@ tasks.register('verifyRuntimeDependencies') {
             resolved.allComponents.each { component ->
                 def id = component.id
                 if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
-                    if (forbiddenGroups.contains(id.group)) {
+                    if (forbiddenGroups.contains(id.group)
+                            && !allowedRuntimeArtifacts.contains(id.group + ':' + id.module)) {
                         violations << "${p.path}: ${id.displayName}"
                     }
                 }

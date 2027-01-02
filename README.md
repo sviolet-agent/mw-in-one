@@ -14,6 +14,7 @@
 | `xxl-job-3` | XXL-JOB 3.4.2 手动触发型调度中心（执行器注册/心跳、触发页、回调记录、`/api/xxl-job/**` 管理/触发/记录清理接口） | 已完成 | [docs/modules/xxl-job-3.md](docs/modules/xxl-job-3.md) |
 | `zookeeper-3` | ZooKeeper 3.8.8 服务注册发现（会话、持久/临时/顺序节点、一次性与持久/递归 watch、多端口 ensemble 地址外观） | 已完成 | [docs/modules/zookeeper-3.md](docs/modules/zookeeper-3.md) |
 | `rocketmq-remoting` | RocketMQ 5.5.1 线经典 Remoting（NameServer + Broker；发送、长轮询消费、有序消费锁、SQL92 子集过滤、延迟级别、位点、心跳/消费者组） | 已完成 | [docs/modules/rocketmq-remoting.md](docs/modules/rocketmq-remoting.md) |
+| `rocketmq-grpc` | RocketMQ 5.x gRPC Proxy v2（5.5.1 线 / `rocketmq-client-java` 5.2.1；路由/分配、NORMAL+DELAY 发送、POP 长轮询接收、receipt handle/ACK/不可见期、Telemetry 设置握手、心跳） | 已完成 | [docs/modules/rocketmq-grpc.md](docs/modules/rocketmq-grpc.md) |
 
 完整路线图见 [ROADMAP.md](ROADMAP.md)。
 
@@ -60,7 +61,7 @@ sudo sh ./bin/mw-in-one.sh
 - 索引页：<http://localhost:1234/>
 - 给 AI 的清单：<http://localhost:1234/llms.txt>（JSON 版：`/api/manifest`；管理接口 OpenAPI：`/api/openapi.json`）
 - 外置配置：应用根目录的 `config/application.yml`（或 `config/application.properties`），启动脚本自动切到应用根目录后再启动；默认值见该文件与各模块文档
-- 默认端口形态：Redis 默认哨兵（6379/6380 + 26379-26381）、Eureka 默认 2 端口（8761/8762）、ZooKeeper 默认 3 端口（2181/2182/2183）；Apollo 配置持久化在 `data/apollo/configs.json`
+- 默认端口形态：Redis 默认哨兵（6379/6380 + 26379-26381）、Eureka 默认 2 端口（8761/8762）、ZooKeeper 默认 3 端口（2181/2182/2183）、RocketMQ gRPC 默认 `8082`（避开 XXL-JOB 的 `8081`）；Apollo 配置持久化在 `data/apollo/configs.json`
 - JVM 参数：通过环境变量 `JAVA_OPTS` 覆盖（默认 `-Xms64m -Xmx384m`）；也可用 `MW_JAR` 指定 jar 路径
 - 端口：索引页 `server.port`（默认 1234）；各插件端口见模块文档；支持 `sim.port-offset` 整体偏移（不含索引端口）
 - 固定地址主机：`sim.advertised-host`；留空则按访问时的 Host / `X-Forwarded-Host` / `Forwarded` 动态生成，适配内外网访问

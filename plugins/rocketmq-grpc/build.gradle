@@ -1,0 +1,36 @@
+configurations {
+    officialClient {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    implementation project(':core')
+
+    // Shared wire contract for the RocketMQ 5.x gRPC v2 protocol (server-side usage).
+    implementation "org.apache.rocketmq:rocketmq-proto:$version_rocketmq_proto"
+    // Plain gRPC server runtime; no RocketMQ client/proxy implementation is packaged.
+    implementation "io.grpc:grpc-netty-shaded:$version_grpc"
+    implementation "io.grpc:grpc-protobuf:$version_grpc"
+    implementation "io.grpc:grpc-stub:$version_grpc"
+    implementation "com.google.protobuf:protobuf-java-util:$version_protobuf"
+
+    // Official Java gRPC client: compile-only for the test runner and resolvable as a
+    // standalone fat jar (the test launches it in a separate JVM to avoid shaded
+    // gRPC/protobuf classes colliding with the unshaded server protocol classes).
+    testCompileOnly "org.apache.rocketmq:rocketmq-client-java:$version_rocketmq_grpc_client"
+    officialClient "org.apache.rocketmq:rocketmq-client-java:$version_rocketmq_grpc_client"
+}
+
+// Every test class gets its own JVM so Apollo and RocketMQ static client state never leak.
+tasks.named('test') {
+    forkEvery = 1
+    // The official-client launcher is a main class, not a JUnit test; it is executed in a
+    // separate JVM and must not be scanned/discovered as a test class by JUnit.
+    include '**/*Test.class'
+    doFirst {
+        systemProperty 'mw.rocketmq.grpc.clientJar', configurations.officialClient.singleFile.absolutePath
+    }
+}
